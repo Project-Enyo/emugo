@@ -19,7 +19,7 @@ import org.json.JSONObject;
 
 /** Data behind the About page: device details, changelog, installed cores and storage use. */
 final class AboutInfo {
-  static final String REPOSITORY = "https://github.com/EmuGo-Frontend/android";
+  static final String REPOSITORY = "https://github.com/Project-Enyo/emugo";
   // Work-folder files that hold the player's data; everything else there can be recreated.
   private static final Set<String> KEEP = new java.util.HashSet<>(
       java.util.Arrays.asList("save.srm", "save.rtc", "state.sav"));
@@ -53,7 +53,7 @@ final class AboutInfo {
   static String changelog(Context context) throws IOException {
     String version = Version.name(context).replaceFirst("-.*$", "");
     HttpURLConnection c = (HttpURLConnection) new URL(
-        "https://api.github.com/repos/EmuGo-Frontend/android/releases/tags/v" + version)
+        "https://api.github.com/repos/Project-Enyo/emugo/releases/tags/v" + version)
                               .openConnection();
     c.setConnectTimeout(10000);
     c.setReadTimeout(15000);

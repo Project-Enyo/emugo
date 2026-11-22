@@ -21,7 +21,7 @@ import org.json.JSONObject;
  */
 final class UpdateChecker {
   private static final String ENDPOINT =
-      "https://api.github.com/repos/EmuGo-Frontend/android/releases/latest";
+      "https://api.github.com/repos/Project-Enyo/emugo/releases/latest";
   static final long INTERVAL_MILLIS = 15 * 60 * 1000L;
   static final String CHANNEL = "updates";
   private static final int JOB_ID = 4801;
@@ -117,7 +117,7 @@ final class UpdateChecker {
   private static Release fromReleasePage(Context context, String cached) {
     try {
       HttpURLConnection c = (HttpURLConnection) new URL(
-          "https://github.com/EmuGo-Frontend/android/releases/latest").openConnection();
+          "https://github.com/Project-Enyo/emugo/releases/latest").openConnection();
       c.setInstanceFollowRedirects(false);
       c.setConnectTimeout(10000);
       c.setReadTimeout(15000);
@@ -127,7 +127,7 @@ final class UpdateChecker {
       Release release = new Release();
       release.version = Uri.decode(location.substring(location.lastIndexOf('/') + 1));
       release.page = location;
-      release.apkUrl = "https://github.com/EmuGo-Frontend/android/releases/download/"
+      release.apkUrl = "https://github.com/Project-Enyo/emugo/releases/download/"
           + release.version + "/EmuGo-" + release.version.replaceFirst("^[vV]", "") + ".apk";
       Release previous = cached == null ? null : parse(cached);
       release.notes = previous != null && release.version.equals(previous.version)
