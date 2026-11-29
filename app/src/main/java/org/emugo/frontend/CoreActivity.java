@@ -173,6 +173,7 @@ public final class CoreActivity extends Activity {
   public void onCreate(Bundle state) {
     super.onCreate(state);
     if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     getWindow().getDecorView().setSystemUiVisibility(5894 | 1024 | 512);
     library = new Library(this);
     Brightness.apply(this, getWindow());
