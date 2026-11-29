@@ -50,7 +50,7 @@ final class DiscordPresence {
   private static Listener listener;
   private static volatile ServerSocket server;
   // Desired presence, applied whenever the client becomes ready.
-  private static String details, state, largeImage, largeText;
+  private static String details, state, largeImage, largeText, gamePage;
   private static long startMillis;
   // Presence is only shown while an EmuGo! activity is in front (see Foreground): a locked
   // screen or another app clears it.
@@ -63,7 +63,9 @@ final class DiscordPresence {
   private static native String nativeUserName();
   private static native String nativeAvatarUrl();
   private static native void nativeSetPresence(String details, String state, String largeImage,
-      String largeText, String smallImage, String smallText, long startMillis);
+      String largeText, String smallImage, String smallText, long startMillis,
+      String[] buttonLabels, String[] buttonUrls);
+  static final String DOWNLOAD_URL = "https://github.com/Project-Enyo/emugo";
   private static native void nativeClearPresence();
   private static native void nativeTick();
 
@@ -165,17 +167,18 @@ final class DiscordPresence {
 
   /** Launcher presence. */
   static void browsing(Context context) {
-    show(context, context.getString(R.string.browsing_the_library), null, null, null, 0);
+    show(context, context.getString(R.string.browsing_the_library), null, null, null, 0, null);
   }
 
   /** In-game presence; state is the system name or RetroAchievements rich presence. */
   static void playing(Context context, String game, String stateText, String image,
-      String imageText, long since) {
-    show(context, game, stateText, image, imageText, since);
+      String imageText, long since, String raPage) {
+    show(context, game, stateText, image, imageText, since, raPage);
   }
 
   private static void show(Context context, String d, String s, String image, String imageText,
-      long since) {
+      long since, String page) {
+    gamePage = page;
     details = d;
     state = s;
     largeImage = image;
@@ -193,8 +196,17 @@ final class DiscordPresence {
     // Only image URLs are sent: an asset key that is not uploaded in the developer portal makes
     // Discord reject the whole activity.
     boolean image = largeImage != null && largeImage.startsWith("https://");
+    // Buttons: the game's RetroAchievements page while playing one it knows, and EmuGo! itself.
+    java.util.List<String> labels = new java.util.ArrayList<>(), urls = new java.util.ArrayList<>();
+    if (gamePage != null) {
+      labels.add("RetroAchievements");
+      urls.add(gamePage);
+    }
+    labels.add(context.getString(R.string.get_emugo));
+    urls.add(DOWNLOAD_URL);
     nativeSetPresence(limit(details), limit(state), image ? largeImage : "",
-        image && largeText != null ? largeText : "", "", "", startMillis);
+        image && largeText != null ? largeText : "", "", "", startMillis,
+        labels.toArray(new String[0]), urls.toArray(new String[0]));
   }
 
   /** Opens Discord's consent page in the browser and waits for the redirect on 127.0.0.1. */

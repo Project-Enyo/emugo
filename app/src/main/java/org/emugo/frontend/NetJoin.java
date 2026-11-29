@@ -40,6 +40,8 @@ final class NetJoin {
   private NetSession session;
   private NetGame game;
   private NetGame.Receiver receiver;
+  private BackgroundWork.Scope transferWork;
+  private boolean metadataSaving, borrowedGameComplete;
   private boolean launched;
 
   private NetJoin(Activity activity, Library library, Screen screen) {
@@ -208,7 +210,7 @@ final class NetJoin {
           break;
         }
         case NetSession.SETUP:
-          try {
+          try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
             NetGame.forgetBorrowed();
             NetGame.setup = NetGame.decodeSetup(activity, payload);
             log("setup: " + NetGame.setup.options.size() + " options, "
@@ -233,6 +235,7 @@ final class NetJoin {
                 findGame();
               } else {
                 log("fetching the host's core build " + game.coreMd5);
+                transferWork = BackgroundWork.begin();
                 session.send(NetSession.SEND_CORE, new byte[0]);
               }
             });
@@ -255,6 +258,7 @@ final class NetJoin {
             }
             boolean saved = ok;
             activity.runOnUiThread(() -> {
+              finishTransfer();
               if (!saved) {
                 fail(R.string.could_not_connect);
                 return;
@@ -271,18 +275,40 @@ final class NetJoin {
           if (receiver == null) return;
           try {
             receiver.write(payload);
-            int percent = (int) (receiver.received * 100 / Math.max(1, game.size));
-            status(R.string.receiving_game, activity.getString(R.string.percent_x, percent));
+            // Confirmed to the host, which shows the same percentage and sends more.
+            java.io.ByteArrayOutputStream ack = new java.io.ByteArrayOutputStream(8);
+            new java.io.DataOutputStream(ack).writeLong(receiver.received);
+            session.send(NetSession.GAME_ACK, ack.toByteArray());
+            int percent = (int) (Math.min(receiver.received, game.size) * 100
+                / Math.max(1, game.size));
+            if (percent != shownPercent) {
+              shownPercent = percent;
+              status(R.string.receiving_game, activity.getString(R.string.percent_x, percent));
+            }
           } catch (IOException e) {
             fail(R.string.could_not_connect);
           }
           break;
+        case NetSession.METADATA:
+          if (game == null || receiver == null) break;
+          metadataSaving = true;
+          NetGame lentGame = game;
+          new Thread(() -> {
+            try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
+              NetMetadata.save(library, lentGame, payload);
+            } catch (Exception e) {
+              log("metadata copy skipped: " + e.getMessage());
+            }
+            activity.runOnUiThread(() -> {
+              metadataSaving = false;
+              if (borrowedGameComplete) finishBorrowedGame();
+            });
+          }, "EmuGo-metadata").start();
+          break;
         case NetSession.GAME_END:
           if (receiver == null) return;
-          NetGame.borrowed = receiver.file;
-          NetGame.borrowedName = game.extension.isEmpty() ? "game.rom" : game.extension;
-          receiver = null;
-          launch("netplay:borrowed");
+          borrowedGameComplete = true;
+          if (!metadataSaving) finishBorrowedGame();
           break;
         default:
           break;
@@ -292,11 +318,13 @@ final class NetJoin {
     @Override
     public void onClosed(String reason) {
       log("session closed: " + reason);
+      finishTransfer();
       if (!launched) fail(R.string.connection_lost_short);
     }
   };
 
   private String corePath;
+  private int shownPercent = -1;
 
   /** This device's own copy of the game, or the host's sent into memory. */
   private void findGame() {
@@ -318,11 +346,30 @@ final class NetJoin {
       fail(R.string.could_not_connect);
       return;
     }
+    shownPercent = 0;
     status(R.string.receiving_game, activity.getString(R.string.percent_x, 0));
+    borrowedGameComplete = false;
+    metadataSaving = false;
+    transferWork = BackgroundWork.begin();
     session.send(NetSession.SEND_GAME, new byte[0]);
   }
 
+  private void finishBorrowedGame() {
+    if (!open || receiver == null || !borrowedGameComplete) return;
+    NetGame.borrowed = receiver.file;
+    NetGame.borrowedName = game.extension.isEmpty() ? "game.rom" : game.extension;
+    receiver = null;
+    finishTransfer();
+    launch("netplay:borrowed");
+  }
+
+  private void finishTransfer() {
+    if (transferWork != null) transferWork.close();
+    transferWork = null;
+  }
+
   private void launch(String uri) {
+    finishTransfer();
     launched = true;
     NetSession.current = session;
     Library.SystemInfo info = Library.system(game.system);
@@ -349,6 +396,8 @@ final class NetJoin {
   }
 
   private void fail(String message) {
+    // The stack shows which step gave up, for logcat after a failed join.
+    android.util.Log.w("EmuGo-net", "join failed: " + message, new Throwable("join failure"));
     Sounds.play(Sounds.Sound.CODE_ERROR);
     PocketNotice.show(activity, message);
     cancel();
@@ -356,6 +405,7 @@ final class NetJoin {
 
   /** Leaves the screen: stops looking, or abandons a join in progress. */
   void cancel() {
+    finishTransfer();
     if (launched || !open) return;
     log("cancelled");
     open = false;

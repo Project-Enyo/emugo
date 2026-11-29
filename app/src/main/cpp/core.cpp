@@ -2,7 +2,9 @@
 #include <dlfcn.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -164,6 +166,44 @@ static unsigned netDelay = 2;
 static uint32_t netFrame = 0;
 static std::map<uint32_t, Input> netLocal, netRemote;  // remote guarded by netLock
 static jmethodID netInputMethod = nullptr, netWaitMethod = nullptr, netCheckMethod = nullptr;
+
+// ---- Hearing both games at the same moment ----
+// The side that starts first stays ahead, and each device's sound reaches its speaker after a
+// different delay. Each side estimates when the other one hears a frame (its input's arrival,
+// half a round trip back, plus its speaker delay) and pauses once when it is the early one.
+static std::atomic<int> netRttMs{-1};
+static std::atomic<int> netLatencyDiffMs{INT32_MIN};  // other speaker's delay minus mine
+static std::map<uint32_t, std::chrono::steady_clock::time_point> netRemoteArrival;  // netLock
+static std::map<uint32_t, std::chrono::steady_clock::time_point> netLocalTime;      // core thread
+static uint32_t netNextAlign = 0;
+
+// ---- Netpacket: a core's own link (gpSP's link cable and wireless adapter) ----
+// Packets go through the EmuGo! session; both games run freely, only the link is shared. This
+// is the current interface (send without broadcast, start with a poll-receive function).
+typedef void(RETRO_CALLCONV* NpSend)(int flags, const void* buf, size_t len, uint16_t client);
+typedef void(RETRO_CALLCONV* NpPollReceive)(void);
+typedef void(RETRO_CALLCONV* NpStart)(uint16_t client, NpSend send, NpPollReceive poll);
+typedef void(RETRO_CALLCONV* NpReceive)(const void* buf, size_t len, uint16_t client);
+typedef void(RETRO_CALLCONV* NpStop)(void);
+typedef void(RETRO_CALLCONV* NpPoll)(void);
+typedef bool(RETRO_CALLCONV* NpConnected)(uint16_t client);
+typedef void(RETRO_CALLCONV* NpDisconnected)(uint16_t client);
+struct Netpacket {
+  NpStart start;
+  NpReceive receive;
+  NpStop stop;
+  NpPoll poll;
+  NpConnected connected;
+  NpDisconnected disconnected;
+};
+static Netpacket netpacket{};
+static bool netpacketSet = false;            // the core offered the interface
+static std::atomic<int> netpacketWanted{0};  // from Java: 1 host, 2 guest, -1 stop
+static int netpacketRole = 0;                // core thread: 1 host, 2 guest, 0 off
+static std::mutex packetLock;
+static std::deque<std::vector<uint8_t>> packetsIn;
+static jmethodID packetMethod = nullptr;
+static JNIEnv* coreEnv = nullptr;  // the core thread's, for packets sent during retro_run
 // workDir holds EmuGo!'s own battery and state files and is the core's system folder; saveDir
 // is where the core writes save files of its own.
 static std::string workDir, systemDir, saveDir;
@@ -207,6 +247,12 @@ static bool environment(unsigned command, void* data) {
   switch (command) {
     case RETRO_ENVIRONMENT_GET_CAN_DUPE:
       *static_cast<bool*>(data) = true;
+      return true;
+    case RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE:
+      // Only the six callbacks are read: older cores end the struct there.
+      if (data) memcpy(&netpacket, data, sizeof(Netpacket));
+      else netpacket = Netpacket{};
+      netpacketSet = data && netpacket.start && netpacket.receive;
       return true;
     case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
       pixelFormat = *static_cast<retro_pixel_format*>(data);
@@ -325,6 +371,72 @@ static void video(const void* data, unsigned width, unsigned height, size_t pitc
   env->ReleasePrimitiveArrayCritical(frameArray, argb, 0);
   env->CallVoidMethod(activity, frameMethod, frameArray, (jint)width, (jint)height);
   if (env->ExceptionCheck()) env->ExceptionClear();
+}
+static void RETRO_CALLCONV packetSend(int, const void* buf, size_t len, uint16_t) {
+  // The only other player is the peer; a flush request (no buffer) has nothing to flush.
+  JNIEnv* env = coreEnv;
+  if (!buf || !len || !env || !activity || !packetMethod || netpacketRole == 0) return;
+  jbyteArray bytes = env->NewByteArray((jsize)len);
+  if (!bytes) {
+    env->ExceptionClear();
+    return;
+  }
+  env->SetByteArrayRegion(bytes, 0, (jsize)len, (const jbyte*)buf);
+  env->CallVoidMethod(activity, packetMethod, bytes);
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  env->DeleteLocalRef(bytes);
+}
+static void RETRO_CALLCONV packetPollReceive() {
+  if (netpacketRole == 0 || !netpacket.receive) return;
+  std::deque<std::vector<uint8_t>> arrived;
+  {
+    std::lock_guard<std::mutex> lock(packetLock);
+    arrived.swap(packetsIn);
+  }
+  uint16_t from = netpacketRole == 1 ? 1 : 0;  // the host is client 0, the guest client 1
+  for (auto& packet : arrived) netpacket.receive(packet.data(), packet.size(), from);
+}
+static void stopNetpacket() {
+  if (netpacketRole == 0) return;
+  if (netpacketRole == 1 && netpacket.disconnected) netpacket.disconnected(1);
+  if (netpacket.stop) netpacket.stop();
+  netpacketRole = 0;
+  std::lock_guard<std::mutex> lock(packetLock);
+  packetsIn.clear();
+}
+/** Core thread, between frames: starts or stops the link Java asked for, delivers packets. */
+static void serviceNetpacket() {
+  int want = netpacketWanted.exchange(0);
+  if (want < 0) stopNetpacket();
+  if (want > 0 && netpacketSet && netpacketRole == 0) {
+    netpacketRole = want;
+    __android_log_print(ANDROID_LOG_INFO, "EmuGo-net", "netpacket link started as %s",
+                        want == 1 ? "host" : "guest");
+    netpacket.start(want == 1 ? 0 : 1, packetSend, packetPollReceive);
+    if (want == 1 && netpacket.connected) netpacket.connected(1);
+  } else if (want > 0 && !netpacketSet) {
+    __android_log_print(ANDROID_LOG_WARN, "EmuGo-net", "this core has no netpacket link");
+  }
+  if (netpacketRole) {
+    packetPollReceive();
+    if (netpacket.poll) netpacket.poll();
+  }
+}
+extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeLinkStart(
+    JNIEnv*, jclass, jboolean host) {
+  netpacketWanted = host ? 1 : 2;
+}
+extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeLinkStop(JNIEnv*,
+                                                                                    jclass) {
+  netpacketWanted = -1;
+}
+extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeLinkPacket(
+    JNIEnv* env, jclass, jbyteArray data) {
+  jsize length = env->GetArrayLength(data);
+  std::vector<uint8_t> packet((size_t)length);
+  if (length) env->GetByteArrayRegion(data, 0, length, (jbyte*)packet.data());
+  std::lock_guard<std::mutex> lock(packetLock);
+  packetsIn.push_back(std::move(packet));
 }
 // Cores hand audio over in pieces during a frame; it goes to Java once per frame.
 static void audioSample(int16_t left, int16_t right) {
@@ -549,8 +661,54 @@ extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeNet
   {
     std::lock_guard<std::mutex> lock(netLock);
     netRemote.emplace((uint32_t)frame, in);  // the first copy wins
+    netRemoteArrival.emplace((uint32_t)frame, std::chrono::steady_clock::now());
   }
   netWake.notify_all();
+}
+extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeNetTiming(
+    JNIEnv*, jclass, jint rttMs, jint latencyDiffMs) {
+  netRttMs = rttMs;
+  netLatencyDiffMs = latencyDiffMs;
+}
+/**
+ * Core thread, every few seconds of a session: how much earlier this side is heard than the
+ * other, from the last second of frames. The early side delays its sound by that much: Java adds
+ * silence and the same room to its buffer, so the game itself keeps its timing.
+ */
+static jmethodID soundDelayMethod = nullptr;
+static void alignSound(JNIEnv* env) {
+  if (netFrame < 300 || netFrame < netNextAlign) return;
+  netNextAlign = netFrame + 120;
+  int rtt = netRttMs, diff = netLatencyDiffMs;
+  if (rtt < 0 || diff == INT32_MIN) return;
+  std::vector<double> early, lead;
+  {
+    std::lock_guard<std::mutex> lock(netLock);
+    for (uint32_t k = netFrame - 60; k < netFrame; k++) {
+      auto mine = netLocalTime.find(k);
+      auto theirs = netRemoteArrival.find(k + netDelay);
+      if (mine == netLocalTime.end() || theirs == netRemoteArrival.end()) continue;
+      // When the other side ran frame k: it sent input for k + delay then, half a trip ago.
+      double emulated = std::chrono::duration<double, std::milli>(theirs->second - mine->second)
+                            .count() - rtt / 2.0;
+      lead.push_back(emulated);           // > 0: this side emulates k earlier
+      early.push_back(emulated + diff);   // > 0: this side's k is heard earlier
+    }
+  }
+  if (early.size() < 30) return;
+  std::sort(early.begin(), early.end());
+  std::sort(lead.begin(), lead.end());
+  double heard = early[early.size() / 2], ahead = lead[lead.size() / 2];
+  bool act = heard > 8 && soundDelayMethod && env;
+  __android_log_print(ANDROID_LOG_INFO, "EmuGo-audio",
+                      "sync: heard %.0f ms earlier (emulating %.0f ms ahead, speaker difference %d ms,"
+                      " round trip %d ms)%s",
+                      heard, ahead, diff, rtt, act ? ", delaying the sound" : "");
+  if (!act) return;
+  env->CallVoidMethod(activity, soundDelayMethod, (jint)(heard + .5));
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  // The next estimate needs the other side's figure for the new delay.
+  netNextAlign = netFrame + 300;
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_emugo_frontend_CoreActivity_nativeMapFile(JNIEnv* env,
                                                                                      jclass,
@@ -637,6 +795,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
   netInputMethod = env->GetMethodID(cls, "onNetInput", "(IIIIII)V");
   netWaitMethod = env->GetMethodID(cls, "onNetWait", "(Z)V");
   netCheckMethod = env->GetMethodID(cls, "onNetCheck", "(II)V");
+  packetMethod = env->GetMethodID(cls, "onLinkPacket", "([B)V");
+  soundDelayMethod = env->GetMethodID(cls, "onSoundDelay", "(I)V");
+  coreEnv = env;
+  netpacketRole = 0;
   netActive = false;
   netLocal.clear();
   commandMethod = env->GetMethodID(cls, "onCommand", "(II)V");
@@ -889,6 +1051,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
               netDelay = (unsigned)std::max(1, std::min(request.index & 255, 12));
               netFrame = 0;
               netLocal.clear();
+              netLocalTime.clear();
+              netNextAlign = 0;
               netWaiting = false;
               netWaitStart = std::chrono::steady_clock::now();
               // Suspend points, undo and rewind belong to playing alone.
@@ -905,9 +1069,13 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
           case NET_STOP: {
             netActive = false;
             netLocal.clear();
+            netLocalTime.clear();
+            netRttMs = -1;
+            netLatencyDiffMs = INT32_MIN;
             {
               std::lock_guard<std::mutex> lock(netLock);
               netRemote.clear();
+              netRemoteArrival.clear();
             }
             report(NET_STOP, 1);
             break;
@@ -925,6 +1093,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
               __android_log_print(ANDROID_LOG_INFO, "EmuGo-net", "resync from frame %u to %d",
                                   netFrame, request.index);
               netFrame = (uint32_t)request.index;
+              // Times from before the jump would mislead the next sound alignment.
+              netLocalTime.clear();
+              netNextAlign = netFrame + 300;
               // The host needs this side's input from the resync frame on; any not sent yet
               // is sent now with the current input.
               for (uint32_t f = netFrame; f < netFrame + netDelay; f++)
@@ -984,6 +1155,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
         if (netActive) {
           // This side's input for a frame `delay` ahead goes out first.
           uint32_t ahead = netFrame + netDelay;
+          netLocalTime.emplace(netFrame, std::chrono::steady_clock::now());
           if (!netLocal.count(ahead)) {
             Input in = liveInput(0);
             netLocal[ahead] = in;
@@ -1004,7 +1176,11 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
               remote = found->second;
               have = true;
               // Used inputs stay for ten seconds: a resync may jump back to one of those frames.
-              if (netFrame > 600) netRemote.erase(netRemote.begin(), netRemote.lower_bound(netFrame - 600));
+              if (netFrame > 600) {
+                netRemote.erase(netRemote.begin(), netRemote.lower_bound(netFrame - 600));
+                netRemoteArrival.erase(netRemoteArrival.begin(),
+                                       netRemoteArrival.lower_bound(netFrame - 600));
+              }
             }
           }
           if (!have) {
@@ -1027,11 +1203,15 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
           auto mine = netLocal.find(netFrame);
           frameInput[netLocalPort] = mine != netLocal.end() ? mine->second : Input();
           frameInput[1 - netLocalPort] = remote;
-          if (netFrame > 600) netLocal.erase(netLocal.begin(), netLocal.lower_bound(netFrame - 600));
+          if (netFrame > 600) {
+            netLocal.erase(netLocal.begin(), netLocal.lower_bound(netFrame - 600));
+            netLocalTime.erase(netLocalTime.begin(), netLocalTime.lower_bound(netFrame - 600));
+          }
         } else {
           frameInput[0] = liveInput(0);
           frameInput[1] = liveInput(1);
         }
+        serviceNetpacket();
         run();
         ra::frame();
         if (ra::takeResetRequest() && reset) reset();
@@ -1050,6 +1230,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
             }
           }
           netFrame++;
+          alignSound(env);
         }
         if (stateSize && rewindEnabled && !netActive && ++framesSinceSnapshot >= rewindInterval) {
           framesSinceSnapshot = 0;
@@ -1089,6 +1270,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
       if (saveStatesEnabled) writeState(save, serializeSize, serialize);
       flushBattery(sram, memoryData, memorySize);
       flushBattery(rtc, memoryData, memorySize);
+      stopNetpacket();
       ra::gameUnloaded();
       unload();
       if (rumble[0] || rumble[1] || rumble[2] || rumble[3]) {
@@ -1101,6 +1283,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
   }
   dlclose(handle);
   handle = nullptr;
+  netpacket = Netpacket{};
+  netpacketSet = false;
+  netpacketWanted = 0;
+  coreEnv = nullptr;
   pendingAudio.clear();
   {
     std::lock_guard<std::mutex> lock(requestLock);

@@ -33,6 +33,7 @@ public class MainActivity extends Activity {
     LIBRARY_SETTINGS,
     CONTROLS,
     INTEGRATIONS,
+    SCRAPER,
     SYNCTHING,
     SYSTEM_SETTINGS,
     ABOUT,
@@ -72,6 +73,8 @@ public class MainActivity extends Activity {
   private int menuGeneration;
   private Library library;
   private LinearLayout root, body, top, heading;
+  private ImageView activitySpinner;
+  private android.animation.ObjectAnimator spinnerAnimation;
   private Wallpaper.Video videoWallpaper;
   private boolean isResumed;
   private HintBar controlHints;
@@ -86,6 +89,23 @@ public class MainActivity extends Activity {
   private android.graphics.Typeface boldFont;
   private final Handler handler = new Handler(Looper.getMainLooper());
   private Presentation second;
+  private String shownSecondMode;
+  private boolean shownSecondMetadata;
+  private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+    @Override public void onDisplayAdded(int id) { updateSecond(); }
+    @Override public void onDisplayRemoved(int id) { updateSecond(); }
+    @Override public void onDisplayChanged(int id) { updateSecond(); }
+  };
+  private TheGamesDb scraper;
+  private IiDb iidb;
+  private LinearLayout contentArea, listColumn;
+  private GameInfoPanel infoPanel, secondInfoPanel;
+  private Library.Game focusedGame;
+  // The game row focus goes back to when leaving the details panel.
+  private View panelReturn;
+  private Runnable pendingMetadataLoad;
+  private Drawable normalBackground;
+  private String shownBanner;
   private Banner banner;
   private static final int PICK_ROMS = 41;
   private static final int PICK_WALLPAPER = 42;
@@ -114,6 +134,30 @@ public class MainActivity extends Activity {
   public void onCreate(Bundle b) {
     super.onCreate(b);
     library = new Library(this);
+    scraper = new TheGamesDb(library);
+    iidb = new IiDb(library);
+    scraper.setListener(new TheGamesDb.Listener() {
+      @Override public void onGame(Library.Game game, TheGamesDb.Info info) {
+        if (focusedGame != null
+            && Library.favouriteKey(game).equals(Library.favouriteKey(focusedGame))) {
+          updateInfoLayout();
+          showGameInfo();
+        }
+      }
+      @Override public void onProgress(int done, int total, String error) {
+        if (error != null && !error.isEmpty()) PocketNotice.show(MainActivity.this, error);
+      }
+    });
+    iidb.setListener(new IiDb.Listener() {
+      @Override public void onGame(Library.Game game, IiDb.Info info) {
+        if (focusedGame != null
+            && Library.favouriteKey(game).equals(Library.favouriteKey(focusedGame))) {
+          updateInfoLayout();
+          showGameInfo();
+        }
+      }
+      @Override public void onError(String error) { PocketNotice.show(MainActivity.this, error); }
+    });
     Sounds.init(this);
     // A tick when the selection moves because of the D-pad or triggers, not when a screen opens.
     getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(
@@ -121,6 +165,12 @@ public class MainActivity extends Activity {
           if (before != null && after != null
               && android.os.SystemClock.uptimeMillis() - lastNavigation < 250)
             Sounds.play(Sounds.Sound.MOVE);
+          Library.Game game = gameRows.get(after);
+          if (game != null) {
+            panelReturn = after;
+            focusedGame = game;
+            showGameInfo();
+          }
         });
     // settings.json may carry a different language from another device.
     if (L10n.remember(this, library.get("language", "System")))
@@ -132,6 +182,8 @@ public class MainActivity extends Activity {
     }
     immersive();
     render();
+    DisplayManager displays = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+    if (displays != null) displays.registerDisplayListener(displayListener, handler);
     String returnTo = b == null ? null : b.getString("languageReturn");
     if (returnTo != null)
       showScreen(Screen.valueOf(returnTo));
@@ -190,6 +242,11 @@ public class MainActivity extends Activity {
     Sounds.sleep();
     isResumed = false;
     banner.deactivate();
+    if (second != null && shownSecondMetadata) {
+      second.dismiss();
+      second = null;
+      secondInfoPanel = null;
+    }
     if (videoWallpaper != null)
       videoWallpaper.pause();
   }
@@ -228,6 +285,8 @@ public class MainActivity extends Activity {
     updateSecond();
     DiscordPresence.browsing(this);
     library.scanAsync(this::refreshIndexedScreen);
+    scraper.scan(false);
+    iidb.scan(false);
     if (screen == Screen.INFOCENTER) {
       View focused = body.findFocus();
       if (focused != null) rememberSelection(focused);
@@ -247,14 +306,21 @@ public class MainActivity extends Activity {
       restoreSelection(destination);
     }
     updateSecond();
+    scraper.scan(false);
+    iidb.scan(false);
   }
   @Override
   protected void onDestroy() {
     handler.removeCallbacksAndMessages(null);
+    if (spinnerAnimation != null) spinnerAnimation.cancel();
     if (videoWallpaper != null)
       videoWallpaper.release();
     if (second != null)
       second.dismiss();
+    DisplayManager displays = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+    if (displays != null) displays.unregisterDisplayListener(displayListener);
+    scraper.close();
+    iidb.close();
     super.onDestroy();
   }
   private void immersive() {
@@ -307,6 +373,8 @@ public class MainActivity extends Activity {
     frame.addView(root, new android.widget.FrameLayout.LayoutParams(-1, -1));
     setContentView(frame);
     videoWallpaper = Wallpaper.apply(this, library, frame, root);
+    normalBackground = root.getBackground();
+    shownBanner = null;
     if (videoWallpaper != null && !isResumed)
       videoWallpaper.pause();
     top = new LinearLayout(this);
@@ -314,12 +382,23 @@ public class MainActivity extends Activity {
     top.setPadding(dp(18), 0, dp(18), 0);
     root.addView(top, new LinearLayout.LayoutParams(-1, dp(40)));
     drawStatus();
+    contentArea = new LinearLayout(this);
+    contentArea.setOrientation(LinearLayout.HORIZONTAL);
+    root.addView(contentArea, new LinearLayout.LayoutParams(-1, 0, 1));
+    // The heading sits in the list's column, so the details panel beside it starts level with
+    // the platform title and runs the column's full height.
+    listColumn = new LinearLayout(this);
+    listColumn.setOrientation(LinearLayout.VERTICAL);
+    contentArea.addView(listColumn, new LinearLayout.LayoutParams(0, -1, .42f));
     heading = new LinearLayout(this);
     heading.setOrientation(LinearLayout.VERTICAL);
     heading.setPadding(0, dp(22), 0, dp(12));
-    root.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+    listColumn.addView(heading, new LinearLayout.LayoutParams(-1, -2));
     scroll = new RowScrollView(this);
-    root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    listColumn.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    infoPanel = new GameInfoPanel(this, font, boldFont, bg, fg, muted, accent);
+    infoPanel.setVisibility(View.GONE);
+    contentArea.addView(infoPanel, infoPanelParams());
     body = new LinearLayout(this);
     body.setOrientation(1);
     body.setPadding(dp(8), dp(10), dp(8), dp(28));
@@ -390,6 +469,29 @@ public class MainActivity extends Activity {
                                 : "tabler_wifi_0";
     statusIcon(wifiIcon, true);
     statusIcon("tabler_bluetooth", bluetooth);
+    if (activitySpinner != null && activitySpinner.getParent() instanceof ViewGroup)
+      ((ViewGroup) activitySpinner.getParent()).removeView(activitySpinner);
+    boolean working = BackgroundWork.active();
+    if (working) {
+      if (activitySpinner == null) {
+        activitySpinner = new ImageView(this);
+        activitySpinner.setImageResource(R.drawable.tabler_loader);
+        activitySpinner.setContentDescription(getString(R.string.loading));
+        spinnerAnimation = android.animation.ObjectAnimator.ofFloat(activitySpinner,
+            View.ROTATION, 0f, 360f);
+        spinnerAnimation.setDuration(3000);
+        spinnerAnimation.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        spinnerAnimation.setInterpolator(new android.view.animation.LinearInterpolator());
+      }
+      activitySpinner.setColorFilter(muted);
+      LinearLayout.LayoutParams spinnerParams = new LinearLayout.LayoutParams(dp(16), dp(16));
+      spinnerParams.rightMargin = dp(5);
+      top.addView(activitySpinner, spinnerParams);
+      if (!spinnerAnimation.isRunning()) spinnerAnimation.start();
+    } else if (spinnerAnimation != null && spinnerAnimation.isRunning()) {
+      spinnerAnimation.cancel();
+      activitySpinner.setRotation(0);
+    }
     statusIcon("tabler_clock", true);
     TextView time =
         text(android.text.format.DateFormat.getTimeFormat(this).format(new Date()), 12, false);
@@ -440,15 +542,23 @@ public class MainActivity extends Activity {
   }
   private void title(String name) {
     menuGeneration++;
+    if (screen != Screen.GAMES && screen != Screen.FAVOURITES) focusedGame = null;
     heading.removeAllViews();
     heading.setVisibility(View.VISIBLE);
     drawControlHints();
+    updateInfoLayout();
+    updateLauncherBanner();
+    if (secondInfoPanel != null && focusedGame == null)
+      secondInfoPanel.show(null, null, null);
     setBodyWide(false);
     TextView h = text(name, 22, true);
-    int availableWidth = getResources().getDisplayMetrics().widthPixels - dp(48);
+    int availableWidth = Math.round(getResources().getDisplayMetrics().widthPixels
+        * (infoPanel != null && infoPanel.getVisibility() == View.VISIBLE ? .42f : 1f)) - dp(32);
     LinearLayout.LayoutParams params =
         new LinearLayout.LayoutParams(Math.min(dp(374), availableWidth), -2);
-    params.gravity = Gravity.CENTER_HORIZONTAL;
+    params.gravity = gameHeadingGravity();
+    if (params.gravity == Gravity.LEFT) params.leftMargin = dp(16);
+    if (params.gravity == Gravity.RIGHT) params.rightMargin = dp(16);
     heading.addView(h, params);
     body.setPadding(dp(8), dp(10), dp(8), dp(28));
     scroll.scrollTo(0, 0);
@@ -605,9 +715,10 @@ public class MainActivity extends Activity {
       body.removeAllViews();
       title(heading);
       if (text != null && !text.isEmpty()) message(text);
+      // The way out is selected straight away, whatever was selected on this screen before.
       row(R.string.cancel, "", () -> {
         if (joining != null) joining.cancel();
-      });
+      }).requestFocus();
     }
 
     @Override
@@ -761,6 +872,9 @@ public class MainActivity extends Activity {
   private void home() {
     menuGeneration++;
     screen = Screen.HOME;
+    focusedGame = null;
+    updateInfoLayout();
+    showGameInfo();
     body.removeAllViews();
     heading.removeAllViews();
     heading.setVisibility(View.GONE);
@@ -813,6 +927,7 @@ public class MainActivity extends Activity {
       gameRows.put(richRow(new RichRow.Entry(game.title, game.system.name, null, null, false),
                        () -> launch(game)),
           game);
+    syncFocusedGame();
   }
   /** X / Square: adds or removes the focused game; the list keeps its place. */
   private void toggleFocusedFavourite() {
@@ -861,6 +976,7 @@ public class MainActivity extends Activity {
       if (gamePage + 1 < pages)
         row(R.string.next_page, "", () -> turnGamePage(1));
     }
+    syncFocusedGame();
   }
   private void turnGamePage(int direction) {
     if (selected == null)
@@ -1019,6 +1135,7 @@ public class MainActivity extends Activity {
     toggle(R.string.remove_brackets, "removeBrackets", true);
     toggle(R.string.fix_title_articles, "fixArticles", true);
     row(R.string.import_retroarch_saves, "", this::importSaves);
+    row(R.string.scraper, "", this::scraperSettings);
   }
   private void emulationSettings() {
     screen = Screen.EMULATION;
@@ -1169,6 +1286,168 @@ public class MainActivity extends Activity {
     row("RetroAchievements", "", this::openRetroAchievementsSettings);
     row("Discord", "", this::discordSettings);
     row("Syncthing", "", this::openSyncthingSettings);
+    row(R.string.scraper, "", this::scraperSettings);
+  }
+  private void scraperSettings() {
+    screen = Screen.SCRAPER;
+    body.removeAllViews();
+    title(R.string.scraper);
+    row(R.string.tgdb_api_key, onOff(scraper.configured()), this::editTgdbKey);
+    row(R.string.iidb_api_key, onOff(iidb.configured()), this::editIiDbKey);
+    row(R.string.artwork_source, library.get("artworkSource", "Automatic"), () ->
+        choose(R.string.artwork_source, new String[] {"Automatic", "TheGamesDB", "iiDB"},
+            "artworkSource"));
+    choiceOption(R.string.game_banners, "gameBanners",
+        new String[] {"Both", "Pause", "Launcher", "Off"},
+        new String[] {getString(R.string.banners_both), getString(R.string.banners_pause),
+            getString(R.string.banners_launcher), getString(R.string.off)});
+    if (DeviceDisplays.wide(getWindowManager().getDefaultDisplay()))
+      choiceOption(R.string.scraper_panel, "metadataPanel",
+          new String[] {"Right", "Left", "Off"},
+          new String[] {getString(R.string.scraper_right), getString(R.string.scraper_left),
+              getString(R.string.off)});
+    DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+    if (DeviceDisplays.supportsSecondScreen(dm))
+      toggle(R.string.scraper_second_screen, "secondScreenMetadata", false);
+    localChoice(R.string.scraper_region, "scraperRegion",
+        new String[] {"wor", "us", "eu", "jp", "fr", "de"},
+        new String[] {getString(R.string.scraper_worldwide), getString(R.string.scraper_usa),
+            getString(R.string.scraper_europe), getString(R.string.scraper_japan),
+            getString(R.string.scraper_france), getString(R.string.scraper_germany)});
+    if (scraper.configured() || iidb.configured()) {
+      row(R.string.scraper_fetch, "", () -> {
+        scraper.scan(false, true);
+        iidb.scan(false, true);
+        PocketNotice.show(this, R.string.scraper_fetch_started);
+      });
+      row(R.string.scraper_refresh, "", () -> {
+        scraper.scan(true, true);
+        iidb.scan(true, true);
+        PocketNotice.show(this, R.string.scraper_fetch_started);
+      });
+      row(R.string.scraper_fix_match, "", this::chooseGameForMatch);
+      message(R.string.scraper_wifi_hint);
+    }
+  }
+  private void localChoice(int title, String key, String[] values, String[] labels) {
+    String current = library.local.getString(key, values[0]);
+    int index = Arrays.asList(values).indexOf(current);
+    int selected = Math.max(index, 0);
+    row(title, labels[selected], () -> new PocketDialog.Builder(this)
+        .setTitle(title)
+        .setSingleChoiceItems(labels, selected, (dialog, choice) -> {
+          library.local.edit().putString(key, values[choice]).apply();
+          scraperSettings();
+          dialog.dismiss();
+        }).show());
+  }
+  private void editTgdbKey() {
+    EditText key = new EditText(this);
+    key.setSingleLine(true);
+    key.setHint(R.string.tgdb_api_key);
+    key.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+        | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    key.setText(library.local.getString("tgdbApiKey", ""));
+    new PocketDialog.Builder(this).setTitle(R.string.tgdb_api_key)
+        .setMessage(R.string.tgdb_key_hint).setView(key)
+        .setPositiveButton(R.string.scraper_save, (d, w) -> {
+          if (key.getText().length() == 0) return;
+          scraper.key(key.getText().toString());
+          PocketNotice.show(this, R.string.scraper_saved);
+          scraperSettings();
+          scraper.scan(false);
+        })
+        .setNegativeButton(R.string.scraper_remove, (d, w) -> {
+          scraper.removeKey();
+          scraperSettings();
+        }).show();
+  }
+  private void editIiDbKey() {
+    EditText key = new EditText(this);
+    key.setSingleLine(true);
+    key.setHint(R.string.iidb_api_key);
+    key.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+        | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    key.setText(library.local.getString("iidbApiKey", ""));
+    new PocketDialog.Builder(this).setTitle(R.string.iidb_api_key)
+        .setMessage(R.string.iidb_key_hint).setView(key)
+        .setPositiveButton(R.string.scraper_save, (d, w) -> {
+          if (key.getText().length() == 0) return;
+          iidb.key(key.getText().toString());
+          PocketNotice.show(this, R.string.iidb_saved);
+          scraperSettings();
+          iidb.scan(false);
+        })
+        .setNegativeButton(R.string.scraper_remove, (d, w) -> {
+          iidb.removeKey();
+          scraperSettings();
+        }).show();
+  }
+  private void chooseGameForMatch() {
+    List<Library.SystemInfo> systems = library.visibleSystems();
+    String[] labels = new String[systems.size()];
+    for (int i = 0; i < systems.size(); i++) labels[i] = systems.get(i).name;
+    new PocketDialog.Builder(this).setTitle(R.string.scraper_choose_game)
+        .setItems(labels, (dialog, index) -> {
+          List<Library.Game> games = library.games(systems.get(index));
+          String[] titles = new String[games.size()];
+          for (int i = 0; i < games.size(); i++) titles[i] = games.get(i).title;
+          new PocketDialog.Builder(this).setTitle(systems.get(index).name)
+              .setItems(titles, (d, selected) -> findGameMatch(games.get(selected))).show();
+        }).show();
+  }
+  private void findGameMatch(Library.Game game) {
+    if (scraper.configured() && iidb.configured()) {
+      new PocketDialog.Builder(this).setTitle(R.string.scraper_fix_match)
+          .setItems(new String[] {"TheGamesDB", "iiDB"},
+              (dialog, index) -> searchGameMatch(game, index == 0)).show();
+    } else searchGameMatch(game, scraper.configured());
+  }
+  /** New details are in: show them and go back to the game's row, where the list was. */
+  private void matchChosen() {
+    int scrollY = scroll.getScrollY();
+    showGameInfo();
+    handler.post(() -> {
+      if (screen != Screen.GAMES && screen != Screen.FAVOURITES) return;
+      returnToGameRow();
+      scroll.scrollTo(0, scrollY);
+    });
+  }
+  private void searchGameMatch(Library.Game game, boolean screenScraper) {
+    EditText query = new EditText(this);
+    query.setSingleLine(true);
+    query.setText(game.title);
+    query.setSelectAllOnFocus(true);
+    new PocketDialog.Builder(this)
+        .setTitle(getString(R.string.search_provider, screenScraper ? "TheGamesDB" : "iiDB"))
+        .setView(query)
+        .setPositiveButton(R.string.scraper_search, (dialog, which) -> {
+          String text = query.getText().toString().trim();
+          if (text.isEmpty()) return;
+          PocketNotice.show(this, R.string.scraper_loading);
+          if (screenScraper) scraper.search(game, text, matches -> {
+            if (matches.isEmpty()) { PocketNotice.show(this, R.string.scraper_no_results); return; }
+            String[] titles = new String[matches.size()];
+            for (int i = 0; i < matches.size(); i++) titles[i] = matches.get(i).title;
+            new PocketDialog.Builder(this).setTitle(R.string.scraper_choose_game)
+                .setItems(titles, (d, index) -> scraper.choose(game, matches.get(index).id,
+                    error -> {
+                      if (error != null) PocketNotice.show(this, error);
+                      else matchChosen();
+                    })).show();
+          }, error -> PocketNotice.show(this, error));
+          else iidb.search(text, matches -> {
+            if (matches.isEmpty()) { PocketNotice.show(this, R.string.scraper_no_results); return; }
+            String[] titles = new String[matches.size()];
+            for (int i = 0; i < matches.size(); i++) titles[i] = matches.get(i).title;
+            new PocketDialog.Builder(this).setTitle(R.string.scraper_choose_game)
+                .setItems(titles, (d, index) -> iidb.choose(game, matches.get(index).id,
+                    error -> {
+                      if (error != null) PocketNotice.show(this, error);
+                      else matchChosen();
+                    })).show();
+          }, error -> PocketNotice.show(this, error));
+        }).show();
   }
   private void openRetroAchievements() {
     if (RaBridge.signedIn(library)) {
@@ -1240,7 +1519,7 @@ public class MainActivity extends Activity {
     raRefreshing = true;
     String user = library.get("raUser", ""), token = library.get("raToken", "");
     new Thread(() -> {
-      try {
+      try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
         RaProfile.Profile profile = RaProfile.profile(this, user, token);
         List<RaProfile.Game> games = RaProfile.games(this, user, token);
         runOnUiThread(() -> {
@@ -1520,7 +1799,10 @@ public class MainActivity extends Activity {
   }
   /** The menu column is narrow; the screenshot grid uses the full width. */
   private void setBodyWide(boolean wide) {
-    int availableWidth = getResources().getDisplayMetrics().widthPixels - dp(48);
+    boolean panelVisible = infoPanel != null && infoPanel.getVisibility() == View.VISIBLE;
+    int listWidth = Math.round(getResources().getDisplayMetrics().widthPixels
+        * (panelVisible ? .42f : 1f));
+    int availableWidth = listWidth - dp(32);
     android.widget.FrameLayout.LayoutParams params =
         (android.widget.FrameLayout.LayoutParams) body.getLayoutParams();
     int width = wide ? availableWidth : Math.min(dp(390), availableWidth);
@@ -1537,9 +1819,121 @@ public class MainActivity extends Activity {
       LinearLayout.LayoutParams childParams = (LinearLayout.LayoutParams) child.getLayoutParams();
       if (childParams.width != headingWidth) {
         childParams.width = headingWidth;
-        child.setLayoutParams(childParams);
+      }
+      childParams.gravity = gameHeadingGravity();
+      childParams.leftMargin = childParams.gravity == Gravity.LEFT ? dp(16) : 0;
+      childParams.rightMargin = childParams.gravity == Gravity.RIGHT ? dp(16) : 0;
+      child.setLayoutParams(childParams);
+    }
+  }
+  private int gameHeadingGravity() {
+    if (infoPanel == null || infoPanel.getVisibility() != View.VISIBLE)
+      return Gravity.CENTER_HORIZONTAL;
+    return library.get("metadataPanel", "Right").equals("Left") ? Gravity.RIGHT : Gravity.LEFT;
+  }
+  private LinearLayout.LayoutParams infoPanelParams() {
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, .58f);
+    boolean left = library.get("metadataPanel", "Right").equals("Left");
+    params.leftMargin = dp(left ? 18 : 12);
+    params.rightMargin = dp(left ? 12 : 18);
+    params.topMargin = dp(22); // the heading's top padding: both titles share a top line
+    return params;
+  }
+  private void updateInfoLayout() {
+    if (contentArea == null || infoPanel == null || scraper == null) return;
+    String position = library.get("metadataPanel", "Right");
+    boolean cached = focusedGame != null
+        && (scraper.remembered(focusedGame) != null || iidb.remembered(focusedGame) != null);
+    boolean visible = (scraper.configured() || iidb.configured() || cached)
+        && (screen == Screen.GAMES || screen == Screen.FAVOURITES)
+        && DeviceDisplays.wide(getWindowManager().getDefaultDisplay())
+        && !position.equals("Off");
+    infoPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
+    boolean left = visible && position.equals("Left");
+    if ((contentArea.getChildAt(0) == infoPanel) != left) {
+      contentArea.removeView(listColumn);
+      contentArea.removeView(infoPanel);
+      if (left) {
+        contentArea.addView(infoPanel, infoPanelParams());
+        contentArea.addView(listColumn, new LinearLayout.LayoutParams(0, -1, .42f));
+      } else {
+        contentArea.addView(listColumn, new LinearLayout.LayoutParams(0, -1, .42f));
+        contentArea.addView(infoPanel, infoPanelParams());
       }
     }
+    setBodyWide(false);
+  }
+  private void syncFocusedGame() {
+    Library.Game game = gameRows.get(body.findFocus());
+    if (game == null)
+      for (View row : gameRows.keySet())
+        if (row.isFocused()) { game = gameRows.get(row); break; }
+    focusedGame = game;
+    showGameInfo();
+  }
+  private void showGameInfo() {
+    if (scraper == null || iidb == null) return;
+    TheGamesDb.Info info = focusedGame == null ? null : combinedInfo(focusedGame);
+    if (infoPanel != null && infoPanel.getVisibility() == View.VISIBLE)
+      infoPanel.show(focusedGame, info,
+          focusedGame == null ? null : () -> findGameMatch(focusedGame));
+    if (secondInfoPanel != null) secondInfoPanel.show(focusedGame, info, null);
+    updateLauncherBanner();
+    if (pendingMetadataLoad != null) handler.removeCallbacks(pendingMetadataLoad);
+    if (focusedGame == null || (screen != Screen.GAMES && screen != Screen.FAVOURITES)) return;
+    Library.Game game = focusedGame;
+    String key = Library.favouriteKey(game);
+    pendingMetadataLoad = () -> {
+      if (focusedGame == null || !key.equals(Library.favouriteKey(focusedGame))) return;
+      if (scraper.remembered(game) == null) scraper.load(game);
+      if (iidb.remembered(game) == null) iidb.load(game);
+    };
+    handler.postDelayed(pendingMetadataLoad, 350);
+  }
+  private void updateLauncherBanner() {
+    if (root == null || library == null) return;
+    String mode = library.get("gameBanners", "Both");
+    boolean enabled = mode.equals("Both") || mode.equals("Launcher");
+    boolean browsing = screen == Screen.GAMES || screen == Screen.FAVOURITES;
+    TheGamesDb.Info info = focusedGame == null || scraper == null || iidb == null
+        ? null : combinedInfo(focusedGame);
+    Uri uri = enabled && browsing && library.get("wallpaper", "").isEmpty()
+        && info != null ? info.banner : null;
+    String key = uri == null ? "" : uri.toString();
+    if (key.equals(shownBanner)) return;
+    shownBanner = key;
+    if (uri == null) { root.setBackground(normalBackground); return; }
+    ImageCache.loadThumbnail(this, uri, 960, bitmap -> {
+      if (key.equals(shownBanner) && root != null)
+        root.setBackground(Wallpaper.artwork(this, library, bitmap));
+    });
+  }
+  private TheGamesDb.Info combinedInfo(Library.Game game) {
+    TheGamesDb.Info ss = scraper.remembered(game);
+    IiDb.Info ii = iidb.remembered(game);
+    if (ss == null && ii == null) return null;
+    String source = library.get("artworkSource", "Automatic");
+    android.net.Uri cover = artwork(source, ss == null ? null : ss.cover,
+        ii == null ? null : ii.cover);
+    android.net.Uri logo = artwork(source, ss == null ? null : ss.logo,
+        ii == null ? null : ii.logo);
+    android.net.Uri banner = artwork(source, ss == null ? null : ss.banner,
+        ii == null ? null : ii.banner);
+    return new TheGamesDb.Info(
+        ss != null && !ss.missing ? ss.title : ii != null && !ii.missing ? ii.title : game.title,
+        ss == null ? "" : ss.description,
+        ss != null && !ss.date.isEmpty() ? ss.date : ii == null ? "" : ii.year,
+        ss != null && !ss.developer.isEmpty() ? ss.developer : ii == null ? "" : ii.developer,
+        ss != null && !ss.publisher.isEmpty() ? ss.publisher : ii == null ? "" : ii.publisher,
+        ss == null ? "" : ss.genre, ss == null ? "" : ss.players, cover, logo, banner,
+        (ss == null || ss.missing) && (ii == null || ii.missing));
+  }
+  static android.net.Uri artwork(String source, android.net.Uri screen,
+      android.net.Uri ii) {
+    // "ScreenScraper" is the older name of the first source in synced settings.
+    if (source.equals("TheGamesDB") || source.equals("ScreenScraper")) return screen;
+    if (source.equals("iiDB")) return ii;
+    return screen != null ? screen : ii;
   }
   private void discordSettings() {
     screen = Screen.DISCORD;
@@ -1844,6 +2238,7 @@ public class MainActivity extends Activity {
       showScreen(destination);
       restoreSelection(destination, false);
       restoreScroll(previousScroll);
+      if (key.equals("secondScreenMetadata")) updateSecond();
     });
   }
   /** A setting with fixed values; the first value is the default. */
@@ -2263,7 +2658,7 @@ public class MainActivity extends Activity {
     PocketNotice.show(this, R.string.select_your_retroarch_folder);
   }
   private void importSavesFrom(Uri source, boolean notify) {
-    try {
+    try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
       Uri emugo = library.ensureEmugo();
       if (emugo == null)
         throw new IOException(getString(R.string.choose_a_roms_folder_first));
@@ -2343,8 +2738,7 @@ public class MainActivity extends Activity {
   public boolean dispatchKeyEvent(KeyEvent event) {
     int key = event.getKeyCode();
     if (event.getAction() == KeyEvent.ACTION_DOWN) Sounds.wake();
-    if (screen == Screen.CODE && codeKey(event)) return true;
-    // Swap buttons: everything below sees the swapped button; codes above use printed ones.
+    // Swap buttons: everything below sees the swapped button, code entry included.
     if (!swappingKeys) {
       KeyEvent swapped = Buttons.swap(event);
       if (swapped != event) {
@@ -2356,11 +2750,13 @@ public class MainActivity extends Activity {
         }
       }
     }
+    if (screen == Screen.CODE && codeKey(event)) return true;
     if (event.getAction() == KeyEvent.ACTION_DOWN
         && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN
             || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
             || key == KeyEvent.KEYCODE_BUTTON_L2 || key == KeyEvent.KEYCODE_BUTTON_R2))
       lastNavigation = android.os.SystemClock.uptimeMillis();
+    if (panelKey(event)) return true;
     if (key == KeyEvent.KEYCODE_BUTTON_B || key == KeyEvent.KEYCODE_BACK) {
       if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
         if (screen != Screen.HOME) Sounds.play(Sounds.Sound.BACK);
@@ -2414,6 +2810,68 @@ public class MainActivity extends Activity {
     }
     return super.dispatchKeyEvent(event);
   }
+  /**
+   * The details panel beside the list: the D-pad towards it enters it at the top, up and down
+   * (D-pad or left stick) scroll through the details, and past the last one comes the button.
+   * B or the D-pad towards the list go back to the game the panel shows.
+   */
+  private boolean panelKey(KeyEvent event) {
+    if (infoPanel == null || infoPanel.getVisibility() != View.VISIBLE
+        || screen != Screen.GAMES && screen != Screen.FAVOURITES) return false;
+    int key = event.getKeyCode();
+    boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+    boolean panelLeft = library.get("metadataPanel", "Right").equals("Left");
+    int towardsPanel = panelLeft ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT;
+    int towardsList = panelLeft ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT;
+    View focused = getCurrentFocus();
+    View action = infoPanel.action();
+    boolean onPanel = focused == infoPanel;
+    boolean onAction = action != null && focused == action;
+    if (!onPanel && !onAction) {
+      // From a game row into the panel, at the top of the details.
+      if (key != towardsPanel || focused == null || gameRows.get(focused) == null) return false;
+      if (down && event.getRepeatCount() == 0) {
+        panelReturn = focused;
+        infoPanel.scrollTo(0, 0);
+        infoPanel.requestFocus();
+      }
+      return true;
+    }
+    if (key == KeyEvent.KEYCODE_BUTTON_B || key == KeyEvent.KEYCODE_BACK || key == towardsList) {
+      if (down && event.getRepeatCount() == 0) {
+        returnToGameRow();
+      }
+      return true;
+    }
+    if (key == KeyEvent.KEYCODE_DPAD_DOWN) {
+      // Held down keeps scrolling, but never runs on into the button by itself.
+      if (down && onPanel && !infoPanel.scrollStep(1) && action != null
+          && event.getRepeatCount() == 0) {
+        action.requestFocus();
+      }
+      return true;
+    }
+    if (key == KeyEvent.KEYCODE_DPAD_UP) {
+      if (down && onAction) {
+        infoPanel.requestFocus();
+      } else if (down) {
+        infoPanel.scrollStep(-1);
+      }
+      return true;
+    }
+    // A on the details themselves does nothing; on the button it searches.
+    if (onPanel && (key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_DPAD_CENTER
+        || key == KeyEvent.KEYCODE_ENTER || key == towardsPanel)) return true;
+    return false;
+  }
+  private void returnToGameRow() {
+    View row = panelReturn;
+    if (row == null || body.indexOfChild(row) < 0) {
+      restoreSelection(screen, false);
+      return;
+    }
+    row.requestFocus();
+  }
   @Override
   public void onBackPressed() {
     navigateBack();
@@ -2454,6 +2912,9 @@ public class MainActivity extends Activity {
         home();
         break;
       case DISCORD:
+        integrationSettings();
+        break;
+      case SCRAPER:
         integrationSettings();
         break;
       case BUILT_IN_SYSTEMS:
@@ -2544,6 +3005,9 @@ public class MainActivity extends Activity {
       case INTEGRATIONS:
         integrationSettings();
         break;
+      case SCRAPER:
+        scraperSettings();
+        break;
       case SYNCTHING:
         syncthingSettings();
         break;
@@ -2589,24 +3053,44 @@ public class MainActivity extends Activity {
     }
   }
   private void updateSecond() {
+    String mode = library.get("secondScreen", "Off");
+    boolean metadata = library.get("secondScreenMetadata", false);
+    DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+    Display display = DeviceDisplays.secondary(dm);
+    boolean wanted = (!metadata || isResumed)
+        && (metadata || !(mode.equals("Off") || mode.equals("Primary")));
+    if (second != null && wanted && display != null
+        && second.getDisplay().getDisplayId() == display.getDisplayId()
+        && metadata == shownSecondMetadata && mode.equals(shownSecondMode)) return;
     if (second != null) {
       second.dismiss();
       second = null;
     }
-    String mode = library.get("secondScreen", "Off");
-    if (mode.equals("Off") || mode.equals("Primary"))
+    secondInfoPanel = null;
+    if (!wanted)
       return;
-    DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
-    Display[] displays = dm.getDisplays();
-    if (displays.length < 2)
+    if (display == null)
       return;
-    second = new Presentation(this, displays[1]);
+    second = new Presentation(this, display);
+    shownSecondMode = mode;
+    shownSecondMetadata = metadata;
     LinearLayout container = new LinearLayout(this);
     container.setOrientation(1);
     container.setPadding(dp(28), dp(24), dp(28), dp(24));
     container.setBackgroundColor(bg);
     TextView heading = text("EmuGo!", 28, true);
     container.addView(heading);
+    if (metadata) {
+      secondInfoPanel = new GameInfoPanel(this, font, boldFont, bg, fg, muted, accent);
+      container.addView(secondInfoPanel, new LinearLayout.LayoutParams(-1, 0, 1));
+      second.setContentView(container);
+      try { second.show(); showGameInfo(); }
+      catch (android.view.WindowManager.InvalidDisplayException e) {
+        second = null;
+        secondInfoPanel = null;
+      }
+      return;
+    }
     ScrollView scroll = new ScrollView(this);
     container.addView(scroll);
     LinearLayout list = new LinearLayout(this);

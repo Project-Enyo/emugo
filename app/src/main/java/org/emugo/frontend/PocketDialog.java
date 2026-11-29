@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
+import android.net.Uri;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -17,6 +18,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -40,6 +42,8 @@ final class PocketDialog {
     private boolean dismissOnItemClick = true;
     private Dialog activeDialog;
     private LinearLayout activeContent;
+    private FrameLayout activeFrame;
+    private Uri headerLogo, backdrop;
     private RowScrollView activeScroll;
     private Runnable backAction;
     private RichRow.Entry[] entries;
@@ -136,6 +140,7 @@ final class PocketDialog {
 
     void replacePage(String pageTitle, String[] values, int selected,
         DialogInterface.OnClickListener click) {
+      headerLogo = backdrop = null;
       title = pageTitle;
       message = null;
       customView = null;
@@ -151,6 +156,7 @@ final class PocketDialog {
     /** A page with a message above its choices, such as a status with a way out. */
     void replacePage(String pageTitle, String text, String[] values, int selected,
         DialogInterface.OnClickListener click) {
+      headerLogo = backdrop = null;
       title = pageTitle;
       message = text;
       customView = null;
@@ -166,6 +172,7 @@ final class PocketDialog {
     /** A page with a message, a view (such as a code) and choices below it. */
     void replacePage(String pageTitle, String text, View view, String[] values, int selected,
         DialogInterface.OnClickListener click) {
+      headerLogo = backdrop = null;
       title = pageTitle;
       message = text;
       customView = view;
@@ -181,6 +188,7 @@ final class PocketDialog {
     /** A page of rich rows (image, title, detail, trailing value) under an optional summary. */
     void replaceEntries(String pageTitle, String summary, RichRow.Entry[] values,
         java.util.function.IntConsumer click) {
+      headerLogo = backdrop = null;
       title = pageTitle;
       message = summary;
       customView = null;
@@ -190,6 +198,34 @@ final class PocketDialog {
       entries = values;
       entryClick = click;
       if (activeDialog != null) renderPage();
+    }
+
+    void setArtwork(Uri logo, Uri banner) {
+      if (java.util.Objects.equals(headerLogo, logo)
+          && java.util.Objects.equals(backdrop, banner)) return;
+      headerLogo = logo;
+      backdrop = banner;
+      if (activeDialog == null || activeContent == null) return;
+      // Late artwork must not move the selection or the scroll position.
+      int ordinal = -1, seen = 0;
+      View focused = activeContent.findFocus();
+      for (int index = 0; index < activeContent.getChildCount(); index++) {
+        View child = activeContent.getChildAt(index);
+        if (!child.isFocusable()) continue;
+        if (child == focused) ordinal = seen;
+        seen++;
+      }
+      renderPage();
+      if (ordinal < 0) return;
+      seen = 0;
+      for (int index = 0; index < activeContent.getChildCount(); index++) {
+        View child = activeContent.getChildAt(index);
+        if (!child.isFocusable()) continue;
+        if (seen++ == ordinal) {
+          child.requestFocus();
+          break;
+        }
+      }
     }
 
     private long lastNavigation;
@@ -254,6 +290,7 @@ final class PocketDialog {
 
       FrameLayout frame = new FrameLayout(activity);
       frame.setBackgroundColor(activeColors.background);
+      activeFrame = frame;
       RowScrollView scroll = new RowScrollView(activity);
       frame.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
       LinearLayout content = new LinearLayout(activity);
@@ -298,9 +335,41 @@ final class PocketDialog {
       Typeface bold = boldFont;
       content.removeAllViews();
       activeScroll.scrollTo(0, 0);
+      if (activeFrame != null) {
+        activeFrame.setBackgroundColor(colors.background);
+        if (backdrop != null) {
+          String expected = backdrop.toString();
+          ImageCache.loadThumbnail(activity, backdrop, 960, bitmap -> {
+            if (activeFrame != null && backdrop != null
+                && expected.equals(backdrop.toString()))
+              activeFrame.setBackground(Wallpaper.artwork(activity, new Library(activity), bitmap));
+          });
+        }
+      }
       if (title != null) {
         TextView heading = label(title, 22, colors.foreground, bold);
-        content.addView(heading);
+        if (headerLogo == null) {
+          content.addView(heading);
+        } else {
+          // A fixed slot: the title shows in it until the logo replaces it, and its height
+          // leaves room for every row of the page, so the menu never has to scroll.
+          FrameLayout slot = new FrameLayout(activity);
+          heading.setGravity(Gravity.CENTER_VERTICAL);
+          slot.addView(heading, new FrameLayout.LayoutParams(-1, -1));
+          ImageView logo = new ImageView(activity);
+          logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+          logo.setVisibility(View.INVISIBLE);
+          slot.addView(logo, new FrameLayout.LayoutParams(-1, -1));
+          content.addView(slot, new LinearLayout.LayoutParams(-1, logoHeight()));
+          String expected = headerLogo.toString();
+          ImageCache.loadThumbnail(activity, headerLogo, 560, bitmap -> {
+            if (bitmap != null && headerLogo != null && expected.equals(headerLogo.toString())) {
+              logo.setImageBitmap(bitmap);
+              logo.setVisibility(View.VISIBLE);
+              heading.setVisibility(View.INVISIBLE);
+            }
+          });
+        }
         gap(content, 22);
       }
       if (message != null) {
@@ -363,6 +432,16 @@ final class PocketDialog {
         if (dialog.isShowing()) first.requestFocus();
         else first.post(() -> first.requestFocus());
       }
+    }
+
+    /** Between a title line and 72 dp, whatever the rows below leave free on this screen. */
+    private int logoHeight() {
+      int rows = (items == null ? 0 : items.length) + (entries == null ? 0 : entries.length)
+          + (positiveLabel != null ? 1 : 0) + (negativeLabel != null ? 1 : 0);
+      int screen = activity.getResources().getDisplayMetrics().heightPixels;
+      int used = dp(topPadding) + dp(topPadding == 72 ? 48 : 24) + dp(22) + rows * dp(40)
+          + (message != null ? dp(40) : 0);
+      return Math.max(dp(36), Math.min(dp(72), screen - used));
     }
 
     private void axis(boolean left, float value) {

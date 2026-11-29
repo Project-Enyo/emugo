@@ -42,6 +42,7 @@ final class UpdateChecker {
 
   /** Latest published release, or null when the repository has none yet. */
   static Release fetch(Context context) throws IOException {
+    try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
     SharedPreferences prefs = prefs(context);
     HttpURLConnection connection = (HttpURLConnection) new URL(ENDPOINT).openConnection();
     connection.setConnectTimeout(10000);
@@ -75,6 +76,7 @@ final class UpdateChecker {
         .putString("releaseEtag", connection.getHeaderField("ETag"))
         .apply();
     return parse(json);
+    }
   }
 
   /** The last release the API returned, if any. */
@@ -238,6 +240,7 @@ final class UpdateChecker {
                         .show();
     dialog.setCancelable(false);
     new Thread(() -> {
+      try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
       File dir = new File(activity.getCacheDir(), "updates");
       dir.mkdirs();
       File[] old = dir.listFiles();
@@ -275,6 +278,7 @@ final class UpdateChecker {
           dialog.dismiss();
           message(activity, activity.getString(R.string.download_failed_x, e.getMessage()));
         });
+      }
       }
     }, "EmuGo-update-download").start();
   }

@@ -213,7 +213,8 @@ JNIEXPORT jstring JNICALL Java_org_emugo_frontend_DiscordPresence_nativeAvatarUr
 
 JNIEXPORT void JNICALL Java_org_emugo_frontend_DiscordPresence_nativeSetPresence(
     JNIEnv* e, jclass, jstring details, jstring state, jstring largeImage, jstring largeText,
-    jstring smallImage, jstring smallText, jlong startMillis) {
+    jstring smallImage, jstring smallText, jlong startMillis, jobjectArray buttonLabels,
+    jobjectArray buttonUrls) {
   auto activityInit = api<void (*)(DActivity*)>("Discord_Activity_Init");
   auto activityDrop = api<void (*)(DActivity*)>("Discord_Activity_Drop");
   auto setType = api<void (*)(DActivity*, int)>("Discord_Activity_SetType");
@@ -232,6 +233,12 @@ JNIEXPORT void JNICALL Java_org_emugo_frontend_DiscordPresence_nativeSetPresence
   auto setStart = api<void (*)(DTimestamps*, uint64_t)>("Discord_ActivityTimestamps_SetStart");
   auto update = api<void (*)(DClient*, DActivity*, ResultCallback, FreeFn, void*)>(
       "Discord_Client_UpdateRichPresence");
+  using DButton = Opaque;
+  auto buttonInit = api<void (*)(DButton*)>("Discord_ActivityButton_Init");
+  auto buttonDrop = api<void (*)(DButton*)>("Discord_ActivityButton_Drop");
+  auto buttonLabel = api<void (*)(DButton*, DString)>("Discord_ActivityButton_SetLabel");
+  auto buttonUrl = api<void (*)(DButton*, DString)>("Discord_ActivityButton_SetUrl");
+  auto addButton = api<void (*)(DActivity*, DButton const*)>("Discord_Activity_AddButton");
   if (!client.opaque || !activityInit || !activityDrop || !update) return;
   std::string d = text(e, details), s = text(e, state), li = text(e, largeImage),
               lt = text(e, largeText), si = text(e, smallImage), st = text(e, smallText);
@@ -258,6 +265,26 @@ JNIEXPORT void JNICALL Java_org_emugo_frontend_DiscordPresence_nativeSetPresence
     setStart(&times, (uint64_t)startMillis);
     setTimestamps(&activity, &times);
     if (timesDrop) timesDrop(&times);
+  }
+  // Up to two link buttons; Discord shows them to everyone but the player.
+  if (buttonLabels && buttonUrls && buttonInit && buttonDrop && buttonLabel && buttonUrl
+      && addButton) {
+    jsize count = e->GetArrayLength(buttonLabels);
+    if (e->GetArrayLength(buttonUrls) < count) count = e->GetArrayLength(buttonUrls);
+    for (jsize i = 0; i < count && i < 2; i++) {
+      jstring jl = (jstring)e->GetObjectArrayElement(buttonLabels, i);
+      jstring ju = (jstring)e->GetObjectArrayElement(buttonUrls, i);
+      std::string l = text(e, jl), u = text(e, ju);
+      e->DeleteLocalRef(jl);
+      e->DeleteLocalRef(ju);
+      if (l.empty() || u.empty()) continue;
+      DButton button{};
+      buttonInit(&button);
+      buttonLabel(&button, str(l));
+      buttonUrl(&button, str(u));
+      addButton(&activity, &button);
+      buttonDrop(&button);
+    }
   }
   update(&client, &activity, presenceDone, nullptr, nullptr);
   activityDrop(&activity);

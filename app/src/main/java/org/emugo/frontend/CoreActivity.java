@@ -21,6 +21,10 @@ public final class CoreActivity extends Activity {
   static native String nativeRun(
       CoreActivity owner, String core, String rom, String work, String saves, boolean autoStates);
   static native void nativeStop();
+  static native void nativeLinkStart(boolean host);
+  static native void nativeNetTiming(int rttMs, int latencyDiffMs);
+  static native void nativeLinkStop();
+  static native void nativeLinkPacket(byte[] data);
   private static final Object CORE_LOCK = new Object();
   /** Game Boy link play runs two linked Game Boys in this core, in lockstep like a console. */
   static final String DUAL_CORE = "tgbdual";
@@ -73,6 +77,8 @@ public final class CoreActivity extends Activity {
       java.util.concurrent.Executors.newSingleThreadExecutor();
   private FrameView frame;
   private PocketDialog.Builder pauseMenu;
+  private TheGamesDb pauseScraper;
+  private IiDb pauseIiDb;
   private Dialog pauseDialog;
   private Runnable pauseBack;
   private AudioTrack audio;
@@ -140,6 +146,7 @@ public final class CoreActivity extends Activity {
   private Banner raPopup;
   private long playStarted;
   private String raGameImage;
+  private int raGameId;
   private final Runnable presenceTicker = new Runnable() {
     public void run() {
       updatePresence();
@@ -176,6 +183,7 @@ public final class CoreActivity extends Activity {
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     getWindow().getDecorView().setSystemUiVisibility(5894 | 1024 | 512);
     library = new Library(this);
+    main.post(this::preparePauseArtwork);
     Brightness.apply(this, getWindow());
     gameTitle = getIntent().getStringExtra("title");
     fileTitle = getIntent().getStringExtra("fileTitle");
@@ -239,6 +247,7 @@ public final class CoreActivity extends Activity {
   }
   private void prepare(TextView loading) {
     info = Library.system(system);
+    BackgroundWork.Scope preparation = BackgroundWork.begin();
     try {
       String coreName = getIntent().getStringExtra("core");
       String raw = getIntent().getStringExtra("uri");
@@ -289,6 +298,7 @@ public final class CoreActivity extends Activity {
       raActive = RaBridge.prepare(this, library, system, raListener);
       suspendPoints = new SuspendPoints(this, library, work, saveStem != null ? saveStem : safeTitle());
       main.post(() -> ((ViewGroup) loading.getParent()).removeView(loading));
+      preparation.close();
       coreRunning = true;
       String error;
       try {
@@ -336,6 +346,7 @@ public final class CoreActivity extends Activity {
       }
       main.post(this::finish);
     } catch (Exception e) {
+      preparation.close();
       Library.Game game = currentGame();
       if (guest) {
         NetSession session = net;
@@ -761,7 +772,8 @@ public final class CoreActivity extends Activity {
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
-    audioTarget = Math.max(sampleRate / 20, 256);
+    audioWritten = 0;
+    audioTarget = audioBase = Math.max(sampleRate / 20, 256);
     audio.setBufferSizeInFrames(audioTarget);
     audioUnderruns = 0;
     android.util.Log.i("EmuGo-audio", sampleRate + " Hz, buffer " + audio.getBufferSizeInFrames()
@@ -783,6 +795,7 @@ public final class CoreActivity extends Activity {
       if (value) {
         a.pause();
         a.flush();
+        audioWritten = 0;
       } else {
         a.play();
       }
@@ -794,14 +807,109 @@ public final class CoreActivity extends Activity {
    * which paces emulation by the audio clock. Returns false when it could not pace (no track,
    * paused, closing), so the host falls back to its timer.
    */
-  private int audioTarget, audioUnderruns;
+  private int audioTarget, audioBase, audioUnderruns;
+  private long audioWritten, lastLatencyLog;
+  private volatile int myLatencyMs = -1, peerLatencyMs = -1;
+
+  /** In a session both sides tell each other how late their speaker is; the core lines up. */
+  private void shareLatency(int ms) {
+    myLatencyMs = ms;
+    NetSession session = net;
+    if (session == null) return;
+    if (session.latency == null) session.latency = value -> {
+      peerLatencyMs = value;
+      pushNetTiming(session);
+    };
+    java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(4);
+    try {
+      new java.io.DataOutputStream(bytes).writeInt(ms);
+    } catch (IOException ignored) {
+    }
+    session.send(NetSession.AUDIO_LATENCY, bytes.toByteArray());
+    pushNetTiming(session);
+  }
+
+  /**
+   * Called by the core thread when this device is heard earlier than the other one: the gap
+   * becomes silence, and the buffer grows by as much so the game keeps its pace. Every sound
+   * after it is heard that much later.
+   */
+  void onSoundDelay(int ms) {
+    AudioTrack a = audio;
+    if (a == null || paused || ms <= 0) return;
+    int rate = a.getSampleRate();
+    int frames = Math.min(rate * ms / 1000, a.getBufferCapacityInFrames() - audioTarget);
+    if (frames <= 0) return;
+    int result = a.setBufferSizeInFrames(audioTarget + frames);
+    if (result > 0) audioTarget = result;
+    short[] silence = new short[frames * 2];
+    int offset = 0;
+    while (offset < silence.length) {
+      int written = a.write(silence, offset, silence.length - offset,
+          AudioTrack.WRITE_NON_BLOCKING);
+      if (written <= 0) break;
+      offset += written;
+      audioWritten += written / 2;
+    }
+    android.util.Log.i("EmuGo-audio", "sound delayed by " + (offset / 2 * 1000 / rate)
+        + " ms, buffer now " + audioTarget + " frames");
+    // A fresh figure for the other side, which compares against it.
+    lastLatencyLog = 0;
+  }
+
+  private void pushNetTiming(NetSession session) {
+    int mine = myLatencyMs, theirs = peerLatencyMs;
+    nativeNetTiming(session.liveRttMs,
+        mine >= 0 && theirs >= 0 ? theirs - mine : Integer.MIN_VALUE);
+  }
+  private final android.media.AudioTimestamp audioStamp = new android.media.AudioTimestamp();
+
+  /**
+   * Every five seconds: how late the sound really is. Frames written minus frames the speaker
+   * has played covers EmuGo!'s buffer and Android's mixer, driver and any Bluetooth link.
+   */
+  private void logAudioLatency(AudioTrack a, long now) {
+    // Sessions measure more often: the two games line up from these figures.
+    if (now - lastLatencyLog < (net != null ? 2_000_000_000L : 5_000_000_000L)) return;
+    lastLatencyLog = now;
+    if (!a.getTimestamp(audioStamp)) return;
+    int rate = Math.max(1, a.getSampleRate());
+    // The timestamp is a little old; the frames played since then are not still waiting.
+    long played = audioStamp.framePosition + (now - audioStamp.nanoTime) * rate / 1_000_000_000L;
+    long late = (audioWritten - played) * 1000 / rate;
+    // Just after a start the track has not played enough for a fair figure.
+    if (audioWritten > rate) shareLatency((int) late);
+    android.media.AudioDeviceInfo device = a.getRoutedDevice();
+    android.util.Log.i("EmuGo-audio", "latency " + late + " ms (buffer " + audioTarget
+        + " frames, " + (a.getPerformanceMode() == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+            ? "low latency" : "normal") + " track, underruns " + a.getUnderrunCount()
+        + ", output " + (device == null ? "?" : device.getType() + " " + device.getProductName())
+        + (net != null ? ", in a session" : "") + ")");
+  }
+  private long lastAudioCall;
+  // Set when a session starts: the buffer goes back to its smallest size.
+  private volatile boolean audioReset;
 
   boolean onAudio(short[] pcm, int length) {
     AudioTrack a = audio;
     if (a == null || paused) return false;
+    long now = System.nanoTime();
+    // In a session the game waits for the other player now and then; the sound runs dry while
+    // it does. That is not the core being slow, and a bigger buffer would only make every
+    // following sound late by the same amount for the rest of the session.
+    boolean stalled = net != null && now - lastAudioCall > 40_000_000L;
+    lastAudioCall = now;
+    if (audioReset) {
+      audioReset = false;
+      int result = a.setBufferSizeInFrames(audioBase);
+      if (result > 0) audioTarget = result;
+      audioUnderruns = a.getUnderrunCount();
+      android.util.Log.i("EmuGo-audio", "session start, buffer " + audioTarget + " frames");
+    }
     // A core that cannot keep up makes the sound run dry; it gets a little more buffer each
     // time, up to the track's capacity.
     int underruns = a.getUnderrunCount();
+    if (underruns > audioUnderruns && stalled) audioUnderruns = underruns;
     if (underruns > audioUnderruns) {
       audioUnderruns = underruns;
       int bigger = Math.min(a.getBufferCapacityInFrames(), audioTarget + audioTarget / 4);
@@ -811,6 +919,7 @@ public final class CoreActivity extends Activity {
         android.util.Log.i("EmuGo-audio", "underrun, buffer now " + audioTarget + " frames");
       }
     }
+    logAudioLatency(a, now);
     int offset = 0;
     long deadline = System.nanoTime() + 250_000_000L;
     try {
@@ -818,6 +927,7 @@ public final class CoreActivity extends Activity {
         int written = a.write(pcm, offset, length - offset, AudioTrack.WRITE_NON_BLOCKING);
         if (written < 0) return false;
         offset += written;
+        audioWritten += written / 2;
         if (offset >= length) break;
         // A stalled track (paused by the system, disconnected output) must not freeze the game.
         if (paused || !coreRunning || System.nanoTime() > deadline) return false;
@@ -1032,6 +1142,7 @@ public final class CoreActivity extends Activity {
       return;
     menuShown = true;
     setPaused(true);
+    preparePauseArtwork();
     pauseMenu = new PocketDialog.Builder(this)
         .nearTop()
         .keepOpenOnItemClick()
@@ -1067,7 +1178,7 @@ public final class CoreActivity extends Activity {
     if (raActive) list.add(R.string.achievements);
     // Only where the console has a second player: two controllers, or a link cable.
     if (net != null) list.add(R.string.leave_session);
-    else if (NetGame.playTogether(system, getIntent().getStringExtra("core")))
+    else if (NetGame.playTogether(system, getIntent().getStringExtra("core"), loadedRom))
       list.add(R.string.play_together);
     if (!guest && NetGame.twoControllers(system)) list.add(R.string.controllers);
     list.add(R.string.emulation);
@@ -1103,6 +1214,52 @@ public final class CoreActivity extends Activity {
         closePauseMenu(true);
       }
     });
+    updatePauseArtwork();
+  }
+  private void updatePauseArtwork() {
+    if (pauseMenu == null || pauseScraper == null || pauseIiDb == null) return;
+    Library.Game game = currentGame();
+    if (game == null) return;
+    TheGamesDb.Info ss = pauseScraper.remembered(game);
+    IiDb.Info ii = pauseIiDb.remembered(game);
+    String source = library.get("artworkSource", "Automatic");
+    Uri logo = MainActivity.artwork(source, ss == null ? null : ss.logo,
+        ii == null ? null : ii.logo);
+    String mode = library.get("gameBanners", "Both");
+    Uri backdrop = mode.equals("Both") || mode.equals("Pause")
+        ? MainActivity.artwork(source, ss == null ? null : ss.banner,
+            ii == null ? null : ii.banner) : null;
+    pauseMenu.setArtwork(logo, backdrop);
+  }
+  /**
+   * The game's logo and banner are looked up once, when the game starts, and kept: a menu
+   * opened later shows them on its first frame instead of redrawing itself when they arrive.
+   */
+  private void preparePauseArtwork() {
+    if (pauseScraper != null || isFinishing() || isDestroyed()) return;
+    pauseScraper = new TheGamesDb(library);
+    pauseIiDb = new IiDb(library);
+    pauseScraper.setListener(new TheGamesDb.Listener() {
+      @Override public void onGame(Library.Game game, TheGamesDb.Info info) {
+        updatePauseArtwork();
+      }
+      @Override public void onProgress(int done, int total, String error) {}
+    });
+    pauseIiDb.setListener(new IiDb.Listener() {
+      @Override public void onGame(Library.Game game, IiDb.Info info) { updatePauseArtwork(); }
+      @Override public void onError(String error) {}
+    });
+    Library.Game artworkGame = currentGame();
+    if (artworkGame != null) {
+      pauseScraper.load(artworkGame);
+      pauseIiDb.load(artworkGame);
+    }
+  }
+  private void closePauseArtwork() {
+    if (pauseScraper != null) pauseScraper.close();
+    if (pauseIiDb != null) pauseIiDb.close();
+    pauseScraper = null;
+    pauseIiDb = null;
   }
   /** Switch Online style: four suspend points with screenshots, the automatic state, undo. */
   private void showSuspendMenu() {
@@ -1585,15 +1742,16 @@ public final class CoreActivity extends Activity {
   }
 
   private void admit(NetSession session) {
-    if (gameBoyLink()) {
-      restartForLink(session);
+    String linkCore = linkCore();
+    if (linkCore != null) {
+      restartForLink(session, linkCore);
       return;
     }
     net = session;
     session.setInputs(CoreActivity::nativeNetRemote);
     session.start(netListener);
     new Thread(() -> {
-      try {
+      try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
         session.send(NetSession.SETUP, setupPayload());
         session.send(NetSession.GAME, netGame.encode());
       } catch (IOException e) {
@@ -1637,26 +1795,40 @@ public final class CoreActivity extends Activity {
   private void sendGame(NetSession session) {
     File file = loadedRom;
     new Thread(() -> {
-      try (java.io.InputStream in = new FileInputStream(file)) {
+      try (BackgroundWork.Scope ignored = BackgroundWork.begin();
+           java.io.InputStream in = new FileInputStream(file)) {
+        byte[] details = NetMetadata.pack(library, currentGame());
+        if (details != null) session.send(NetSession.METADATA, details);
         byte[] buffer = new byte[1 << 20];
         long sent = 0, total = file.length();
+        sendingTotal = total;
+        showSendProgress(session, 0);
         int n;
         while ((n = in.read(buffer)) > 0 && !session.closed()) {
+          session.awaitAck(sent);
           session.send(NetSession.GAME_DATA, java.util.Arrays.copyOf(buffer, n));
           sent += n;
-          int percent = (int) (sent * 100 / Math.max(1, total));
-          main.post(() -> {
-            if (pauseMenu != null && net == session)
-              pauseMenu.replacePage(getString(R.string.sending_game),
-                  getString(R.string.percent_x, percent), labels(R.string.cancel), -1,
-                  (d, w) -> leaveSession());
-          });
         }
         session.send(NetSession.GAME_END, new byte[0]);
       } catch (IOException e) {
         session.close();
       }
     }, "EmuGo-send").start();
+  }
+
+  private long sendingTotal;
+  private int shownSendPercent = -1;
+
+  /** The percentage is what the guest confirmed, so both screens show the same number. */
+  private void showSendProgress(NetSession session, long received) {
+    int percent = (int) (Math.min(received, sendingTotal) * 100 / Math.max(1, sendingTotal));
+    main.post(() -> {
+      if (pauseMenu == null || net != session || percent == shownSendPercent) return;
+      shownSendPercent = percent;
+      pauseMenu.replacePage(getString(R.string.sending_game),
+          getString(R.string.percent_x, percent), labels(R.string.cancel), -1,
+          (d, w) -> leaveSession());
+    });
   }
 
   private File netStateFile() {
@@ -1674,7 +1846,8 @@ public final class CoreActivity extends Activity {
             if (!guest) {
               File core = runningCore;
               new Thread(() -> {
-                try (java.io.InputStream in = new FileInputStream(core)) {
+                try (BackgroundWork.Scope ignored = BackgroundWork.begin();
+                     java.io.InputStream in = new FileInputStream(core)) {
                   session.send(NetSession.CORE, NetSession.readAll(in));
                 } catch (IOException e) {
                   session.close();
@@ -1685,9 +1858,17 @@ public final class CoreActivity extends Activity {
           case NetSession.SEND_GAME:
             if (!guest && netGame.canSend) sendGame(session);
             break;
+          case NetSession.GAME_ACK:
+            if (!guest) showSendProgress(session, session.acked());
+            break;
           case NetSession.READY:
             // The game starts afresh for both: the boot plays on both screens, from the host's BIOS.
-            if (!guest && netGame.link) {
+            if (!guest && netGame.link && NetGame.netpacketLink(netGame.core)) {
+              // gpSP: both games start afresh and the link runs through this session.
+              link = true;
+              setOption("gpsp_serial", "auto");
+              nativeCommand(RELOAD, null, 0);
+            } else if (!guest && netGame.link) {
               // Two Game Boys and a cable: this one becomes the cable's server and starts afresh.
               link = true;
               new Thread(() -> {
@@ -1729,7 +1910,13 @@ public final class CoreActivity extends Activity {
             if (tunnel != null) tunnel.opened();
             break;
           case NetSession.LINK_GO:
-            if (guest) {
+            if (guest && "netpacket".equals(NetSession.text(payload))) {
+              setOption("gpsp_serial", "auto");
+              session.packets = CoreActivity::nativeLinkPacket;
+              nativeLinkStart(false);
+              linkStarted(session);
+              linkGo.countDown();
+            } else if (guest) {
               linkPort = NetSession.text(payload);
               if (session.online) {
                 tunnel = LinkTunnel.guest(session);
@@ -1827,6 +2014,7 @@ public final class CoreActivity extends Activity {
         sendState(session, NetSession.STATE, session.inputDelay());
         closeServer();
         netPlaying = true;
+        audioReset = true;
         Sounds.play(Sounds.Sound.CONNECTED);
         raPopup.show(getString(R.string.playing_with_x, session.peerName), null, null);
         if (pauseMenu != null) closePauseMenu(true);
@@ -1839,6 +2027,7 @@ public final class CoreActivity extends Activity {
           return;
         }
         netPlaying = true;
+        audioReset = true;
         Sounds.play(Sounds.Sound.CONNECTED);
         raPopup.show(getString(R.string.playing_with_x, session.peerName), null, null);
         break;
@@ -1847,6 +2036,16 @@ public final class CoreActivity extends Activity {
           leaveSession();
           PocketNotice.show(this, R.string.could_not_start_session);
           return;
+        }
+        if (NetGame.netpacketLink(netGame.core)) {
+          session.packets = CoreActivity::nativeLinkPacket;
+          nativeLinkStart(true);
+          session.send(NetSession.LINK_GO, NetSession.text("netpacket"));
+          closeServer();
+          linkStarted(session);
+          if (pauseMenu != null) closePauseMenu(true);
+          else setPaused(false);
+          break;
         }
         // The cable's server is listening now; the guest can start and connect. Online, the
         // cable runs through the session.
@@ -1884,6 +2083,7 @@ public final class CoreActivity extends Activity {
   private void linkStarted(NetSession session) {
     holdLowLatency(true);
     netPlaying = true;
+    audioReset = true;
     Sounds.play(Sounds.Sound.CONNECTED);
     raPopup.show(getString(R.string.link_cable_with_x, session.peerName), null, null);
   }
@@ -1899,6 +2099,12 @@ public final class CoreActivity extends Activity {
     setOption("gambatte_gb_link_network_port", linkPort);
     for (int i = 0; i < 12; i++)
       setOption("gambatte_gb_link_network_server_ip_" + (i + 1), String.valueOf(digits.charAt(i)));
+  }
+
+  /** Called by the core thread with a packet of the core's own link (gpSP). */
+  void onLinkPacket(byte[] data) {
+    NetSession session = net;
+    if (session != null) session.send(NetSession.NETPACKET, data);
   }
 
   /** Called by the core thread with this side's input for a frame. */
@@ -1969,6 +2175,10 @@ public final class CoreActivity extends Activity {
     waitingForOther = false;
     updateNetStatus();
     nativeCommand(NET_STOP, null, 0);
+    session.packets = null;
+    session.latency = null;
+    peerLatencyMs = -1;
+    nativeLinkStop();
     closeServer();
     hostingOnline = false;
     if (tunnel != null) tunnel.close();
@@ -2001,24 +2211,31 @@ public final class CoreActivity extends Activity {
     }
   }
 
-  /** A Game Boy game hosted with a single-Game-Boy core: the session needs the dual core. */
-  private boolean gameBoyLink() {
-    return ("gb".equals(system) || "gbc".equals(system))
-        && !DUAL_CORE.equals(getIntent().getStringExtra("core"));
+  /**
+   * The core a session restarts this game with, or null to keep the running one: Game Boy
+   * games link inside the dual core, GBA games through gpSP's link.
+   */
+  private String linkCore() {
+    String core = getIntent().getStringExtra("core");
+    if (("gb".equals(system) || "gbc".equals(system)) && !DUAL_CORE.equals(core))
+      return DUAL_CORE;
+    if ("gba".equals(system) && !NetGame.GBA_LINK_CORE.equals(core))
+      return NetGame.GBA_LINK_CORE;
+    return null;
   }
 
   /**
    * Restarts this game with two linked Game Boys for the session; the session and the Wi-Fi
    * Direct group carry over to the new game, which sends the guest its setup.
    */
-  private void restartForLink(NetSession session) {
+  private void restartForLink(NetSession session, String linkCore) {
     NetSession.current = session;
     handedWifi = wifi;
     wifi = null;
     closeServer();
     hostingOnline = false;
     Intent restart = new Intent(getIntent())
-                         .putExtra("core", DUAL_CORE)
+                         .putExtra("core", linkCore)
                          .putExtra("netHost", true);
     closePauseMenu(false);
     setPaused(true);
@@ -2100,6 +2317,7 @@ public final class CoreActivity extends Activity {
         getSharedPreferences("local", 0).edit()
             .putString("raGameRom:" + value, getIntent().getStringExtra("uri")).apply();
       raGameImage = imageUrl;
+      raGameId = value;
       updatePresence();
       main.removeCallbacks(presenceTicker);
       main.postDelayed(presenceTicker, 30000);
@@ -2166,7 +2384,8 @@ public final class CoreActivity extends Activity {
       state = state.replaceAll("\\[[^\\]]*\\]", "").replaceAll("\\s{2,}", " ")
                   .replaceAll("[\\s,;:|·-]+$", "").trim();
     if (state == null || state.isEmpty()) state = systemName;
-    DiscordPresence.playing(this, gameTitle, state, raGameImage, systemName, playStarted);
+    DiscordPresence.playing(this, gameTitle, state, raGameImage, systemName, playStarted,
+        raGameId > 0 ? "https://retroachievements.org/game/" + raGameId : null);
   }
   private void showEmulationMenu() {
     pauseBack = this::showGameMenu;
@@ -2459,6 +2678,7 @@ public final class CoreActivity extends Activity {
   }
   @Override
   protected void onDestroy() {
+    closePauseArtwork();
     NetSession session = net;
     if (session != null) session.leave();
     net = null;

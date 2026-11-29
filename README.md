@@ -5,12 +5,12 @@
 
   A retro emulation frontend and home launcher for Android handhelds, inspired by the Analogue Pocket. Get it from [Releases](https://github.com/Project-Enyo/emugo/releases/latest).
 
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Project-Enyo/emugo"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="56"></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22org.emugo.frontend%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FProject-Enyo%2Femugo%22%2C%22author%22%3A%22Project%20Enyo%22%2C%22name%22%3A%22EmuGo%21%22%7D"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="56"></a>
 </div>
 
 <br>
 
-EmuGo! is a quiet, controller-first launcher: a centered list on black, one white selection pill, soft clicks instead of music and no animations. Point it at your ROMs folder and it shows the systems you actually have. Older handhelds and consoles run inside the app through its own Libretro host. Newer ones hand off to the standalone emulators you already use.
+EmuGo! is a quiet, controller-first launcher: a centered list on black, one white selection pill, and soft clicks instead of music. Point it at your ROMs folder and it shows the systems you actually have. Older handhelds and consoles run inside the app through its own Libretro host. Newer ones hand off to the standalone emulators you already use.
 
 It runs on Android 10 and newer, on arm64 devices. The interface is available in English and German.
 
@@ -21,6 +21,14 @@ It runs on Android 10 and newer, on arm64 devices. The interface is available in
 3. Choose your controller layout (Nintendo, Xbox or PlayStation) and, if you like, make EmuGo! your home launcher.
 
 Cores are downloaded the first time you start a game for a system.
+
+## Game artwork and details
+
+Open **Settings → Integrations → Game artwork and details** to enter your own TheGamesDB API key, an iiDB API key, or both. EmuGo! fetches the library in the background on Wi-Fi and stores downloaded artwork and metadata in the ROM folder's `emugo/metadata` directory. Keys stay in this device's app storage. You can search for a game manually or refresh cached results from the same page.
+
+On widescreen handhelds, the selected game's cover and details can appear beside the game list. On handhelds with a second display, the selected game can appear there even when the primary side panel is off. Banners can appear behind the game list and pause menu; a custom wallpaper takes priority in the launcher. The pause menu uses the game's logo when one is available.
+
+The highlighted game is fetched on demand when it is not cached. Whole-library fetching waits for Wi-Fi; on-demand fetching and manual refresh can use mobile data. When a host lends a game through local or online play, its cached details and artwork are sent with the game and saved in the guest's metadata cache.
 
 ## Systems
 

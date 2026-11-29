@@ -630,7 +630,7 @@ final class Library {
     scanning = true;
     Uri scanningRoot = root;
     new Thread(() -> {
-      try {
+      try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
         Map<String, Item> directories = new HashMap<>();
         Uri rootDocument = DocumentsContract.buildDocumentUriUsingTree(
             scanningRoot, DocumentsContract.getTreeDocumentId(scanningRoot));

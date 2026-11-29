@@ -24,7 +24,7 @@ import java.util.Map;
  * the session up from {@link #current}.
  */
 final class NetSession {
-  static final int PROTOCOL = 4;
+  static final int PROTOCOL = 5;
 
   // Message types.
   static final int HELLO = 1;        // guest: protocol, player name
@@ -48,6 +48,32 @@ final class NetSession {
   static final int LINK_GO = 19;     // host: its link cable server is up, start the game
   static final int LINK_OPEN = 20;   // online: the guest's emulator plugged in its link cable
   static final int LINK_DATA = 21;   // online: link cable bytes
+  static final int METADATA = 22;    // host: cached details and artwork for a borrowed game
+  static final int GAME_ACK = 23;    // guest: bytes of the game received so far
+  static final int NETPACKET = 24;   // a packet of the core's own link (gpSP), both ways
+  static final int AUDIO_LATENCY = 25; // ms from a frame's sound to the sender's speaker
+
+  // Game sending: the host stays at most this far ahead of what the guest confirmed, so its
+  // progress is the guest's and pings are not stuck behind megabytes of queued game data.
+  private static final long WINDOW = 3L << 20;
+  private final Object ackLock = new Object();
+  private volatile long acked;
+
+  /** Host: blocks until the guest has confirmed all but WINDOW bytes of `sent`. */
+  void awaitAck(long sent) throws IOException {
+    synchronized (ackLock) {
+      while (!closed && sent - acked > WINDOW) {
+        try {
+          ackLock.wait(500);
+        } catch (InterruptedException e) {
+          throw new IOException("interrupted");
+        }
+      }
+    }
+    if (closed) throw new IOException("closed");
+  }
+
+  long acked() { return acked; }
 
   /** Called on the main thread. */
   interface Listener {
@@ -77,6 +103,14 @@ final class NetSession {
   private volatile InputSink inputs;
   /** Online link cable bytes; handled on the reading thread, like inputs. */
   volatile java.util.function.Consumer<byte[]> cable;
+  /** The core's netpacket link; handled on the reading thread, like inputs. */
+  volatile java.util.function.Consumer<byte[]> packets;
+  /** The other side's speaker delay in ms; handled on the reading thread. */
+  volatile java.util.function.IntConsumer latency;
+  /** The fastest of the last eight round trips: queued data only ever makes a ping slower. */
+  volatile int liveRttMs = -1;
+  private final int[] recentRtt = new int[8];
+  private int rttSamples;
   private volatile boolean closed;
   // RAM checksums by frame, mine and theirs; the host compares them.
   private final Map<Integer, Integer> myChecks = new HashMap<>(), theirChecks = new HashMap<>();
@@ -192,8 +226,29 @@ final class NetSession {
   /** The guest side: connects and says hello (blocking). */
   static NetSession connect(InetSocketAddress address, String myName, String hostName)
       throws IOException {
-    Socket socket = new Socket();
-    socket.connect(address, 10000);
+    // Right after the group forms the guest may not have its address yet, or the host's server
+    // is not listening on the new interface: the first connect then fails at once. A few tries
+    // cover that moment instead of failing the whole join.
+    Socket socket = null;
+    IOException last = null;
+    long until = SystemClock.uptimeMillis() + 12000;
+    for (int attempt = 1; socket == null; attempt++) {
+      Socket candidate = new Socket();
+      try {
+        candidate.connect(address, 4000);
+        socket = candidate;
+      } catch (IOException e) {
+        last = e;
+        try { candidate.close(); } catch (IOException ignored) {}
+        android.util.Log.w("EmuGo-net", "connect attempt " + attempt + " failed: " + e);
+        if (SystemClock.uptimeMillis() > until) throw last;
+        try {
+          Thread.sleep(700);
+        } catch (InterruptedException interrupted) {
+          throw last;
+        }
+      }
+    }
     NetSession session = new NetSession(socket, false, hostName);
     session.hello(myName);
     return session;
@@ -280,14 +335,40 @@ final class NetSession {
           if (sink != null) sink.accept(payload);
           continue;
         }
+        if (type == AUDIO_LATENCY && payload.length == 4) {
+          java.util.function.IntConsumer sink = latency;
+          if (sink != null)
+            sink.accept(new DataInputStream(new java.io.ByteArrayInputStream(payload)).readInt());
+          continue;
+        }
+        if (type == NETPACKET) {
+          java.util.function.Consumer<byte[]> sink = packets;
+          if (sink != null) sink.accept(payload);
+          continue;
+        }
         if (type == PING) {
           send(PONG, payload);
           continue;
         }
+        if (type == GAME_ACK && payload.length == 8) {
+          long value = new DataInputStream(new java.io.ByteArrayInputStream(payload)).readLong();
+          synchronized (ackLock) {
+            acked = value;
+            ackLock.notifyAll();
+          }
+          deliver(GAME_ACK, payload);
+          continue;
+        }
         if (type == PONG) {
-          // Only the handshake's pings decide the input delay; later ones just keep the link up.
-          if (roundTripMs < 0 || !delayFixed)
-            roundTripMs = (int) (SystemClock.uptimeMillis() - pingSent);
+          // Only the handshake's pings decide the input delay. The fastest one counts: pings
+          // stuck behind the game being sent measure the queue, not the network.
+          int rtt = (int) (SystemClock.uptimeMillis() - pingSent);
+          if (roundTripMs < 0 || !delayFixed && rtt < roundTripMs) roundTripMs = rtt;
+          recentRtt[rttSamples++ % recentRtt.length] = rtt;
+          int fastest = Integer.MAX_VALUE;
+          for (int i = 0; i < Math.min(rttSamples, recentRtt.length); i++)
+            fastest = Math.min(fastest, recentRtt[i]);
+          liveRttMs = fastest;
           continue;
         }
         if (type == CHECK) {

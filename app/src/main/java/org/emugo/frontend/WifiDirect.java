@@ -255,14 +255,31 @@ final class WifiDirect {
     };
     context.registerReceiver(
         receiver, new IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION));
+    connect(config, finished, timeout, 1);
+    main.postDelayed(timeout, 20000);
+  }
+
+  /**
+   * The first connect often fails with BUSY while the discovery just stopped is still winding
+   * down, or a stale invitation is pending; it is retried twice before the join gives up.
+   */
+  private void connect(WifiP2pConfig config, boolean[] finished, Runnable timeout, int attempt) {
     manager.connect(channel, config, new WifiP2pManager.ActionListener() {
       public void onSuccess() {}
 
       public void onFailure(int reason) {
-        main.post(timeout);
+        android.util.Log.w("EmuGo-net", "p2p connect attempt " + attempt + " failed: " + reason);
+        if (finished[0]) return;
+        if (attempt >= 3) {
+          main.post(timeout);
+          return;
+        }
+        manager.cancelConnect(channel, null);
+        main.postDelayed(() -> {
+          if (!finished[0]) connect(config, finished, timeout, attempt + 1);
+        }, 1500);
       }
     });
-    main.postDelayed(timeout, 15000);
   }
 
   private BroadcastReceiver scans;

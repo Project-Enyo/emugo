@@ -31,6 +31,13 @@ final class ImageCache {
 
   private ImageCache() {}
 
+  static void invalidate(Uri uri) {
+    if (uri == null) return;
+    String prefix = uri.toString();
+    for (String key : memory.snapshot().keySet())
+      if (key.equals(prefix) || key.startsWith(prefix + "#")) memory.remove(key);
+  }
+
   /** Delivers on the main thread; delivers nothing when the image cannot be loaded. */
   static void load(Context context, String url, Consumer<Bitmap> done) {
     if (url == null || url.isEmpty()) return;

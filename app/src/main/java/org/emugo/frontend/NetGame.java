@@ -46,13 +46,48 @@ final class NetGame {
     return TWO_CONTROLLERS.contains(system);
   }
 
+  /** The core a Game Boy Advance session links with: gpSP and its netpacket link. */
+  static final String GBA_LINK_CORE = "gpsp";
+
+  /**
+   * Game codes gpSP links (its own table, gba_over.h, and its Pokemon detection): link cable
+   * modes for Pokemon Ruby/Sapphire and Advance Wars 1/2, the Wireless Adapter for the rest.
+   */
+  private static final java.util.Set<String> GBA_LINK_GAMES = new java.util.HashSet<>(
+      java.util.Arrays.asList(("AW2E,AW2P,AWRE,AWRP,AXPD,AXPE,AXPF,AXPI,AXPJ,AXPS,AXVD,AXVE,"
+          + "AXVF,AXVI,AXVJ,AXVS,B2WE,B3AE,B4UE,B4UP,B85A,B85P,BDGE,BDGP,BG3E,BKRJ,BMGD,BMGE,"
+          + "BMGF,BMGI,BMGJ,BMGP,BMGS,BMGU,BPED,BPEE,BPEF,BPEI,BPEJ,BPES,BPGD,BPGE,BPGF,BPGI,"
+          + "BPGJ,BPGS,BPRD,BPRE,BPRF,BPRI,BPRJ,BPRS,BR5E,BR6E,BRBE,BRKE,BTME,BTMJ,BTMP")
+          .split(",")));
+
+  /** Whether this GBA game has a link gpSP emulates; the code is at 0xAC in the header. */
+  static boolean gbaLinkGame(java.io.File rom) {
+    if (rom == null) return false;
+    try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(rom, "r")) {
+      if (file.length() < 0xB0) return false;
+      byte[] code = new byte[4];
+      file.seek(0xAC);
+      file.readFully(code);
+      return GBA_LINK_GAMES.contains(new String(code, java.nio.charset.StandardCharsets.US_ASCII));
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
   /** Whether Play together is offered: two controllers, or a link cable the core emulates. */
-  static boolean playTogether(String system, String core) {
-    return twoControllers(system) || "gb".equals(system) || "gbc".equals(system);
+  static boolean playTogether(String system, String core, java.io.File rom) {
+    return twoControllers(system) || "gb".equals(system) || "gbc".equals(system)
+        || "gba".equals(system) && gbaLinkGame(rom);
   }
 
   static boolean linkSystem(String system, String core) {
-    return ("gb".equals(system) || "gbc".equals(system)) && "gambatte".equals(core);
+    return ("gb".equals(system) || "gbc".equals(system)) && "gambatte".equals(core)
+        || "gba".equals(system) && GBA_LINK_CORE.equals(core);
+  }
+
+  /** Links through the core's netpacket interface instead of a cable socket of its own. */
+  static boolean netpacketLink(String core) {
+    return GBA_LINK_CORE.equals(core);
   }
   long size;
   boolean canSend;

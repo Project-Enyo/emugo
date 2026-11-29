@@ -26,6 +26,16 @@ import java.io.InputStream;
 final class Wallpaper {
   private Wallpaper() {}
 
+  /** The same center crop and readable tint used by the configured wallpaper. */
+  static Drawable artwork(Activity activity, Library library, Bitmap bitmap) {
+    boolean light = library.get("scheme", "System").equals("Light")
+        || (library.get("scheme", "System").equals("System")
+            && (activity.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_NO);
+    return new LayerDrawable(new Drawable[] {new CenterCrop(bitmap),
+        new ColorDrawable(light ? 0xbfffffff : 0xbf000000)});
+  }
+
   /**
    * Draws the wallpaper behind {@code content}, which must already sit inside {@code frame}.
    * Returns the playing video wallpaper, or null for an image or no wallpaper.

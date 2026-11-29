@@ -58,6 +58,7 @@ final class RaProfile {
   }
 
   private static JSONObject request(Context context, String... params) throws Exception {
+    try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
     StringBuilder body = new StringBuilder();
     for (int i = 0; i + 1 < params.length; i += 2) {
       if (body.length() > 0) body.append('&');
@@ -86,6 +87,7 @@ final class RaProfile {
     if (!json.optBoolean("Success", false))
       throw new IOException(json.optString("Error", "HTTP " + status));
     return json;
+    }
   }
 
   static Profile profile(Context context, String user, String token) throws Exception {
