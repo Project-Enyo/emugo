@@ -121,6 +121,12 @@ final class ExternalEmulators {
     if (key.equals("melonds")) {
       intent.setComponent(new ComponentName(pkg, "me.magnum.melonds.ui.emulator.EmulatorActivity"));
       intent.setData(game.uri);
+    } else if (key.equals("dolphin")) {
+      Intent launcher = activity.getPackageManager().getLaunchIntentForPackage(pkg);
+      if (launcher != null) {
+        intent.setComponent(launcher.getComponent());
+        intent.setAction(Intent.ACTION_MAIN);
+      }
     } else if (key.equals("nethersx2")) {
       intent.setComponent(new ComponentName(pkg, pkg + ".EmulationActivity"));
       intent.setAction(Intent.ACTION_MAIN);
