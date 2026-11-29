@@ -146,12 +146,10 @@ final class Library {
           .apps("mupen64plusfz")
           .achievements(2),
       new SystemInfo("Nintendo DS", "nds", "nds,dsi,zip")
-          .core("melondsds")
+          .retroArch("melondsds")
           .apps("melonds")
           .achievements(18)
-          .media(Media.LINK)
-          .bios("bios7.bin", "melonDS DS/bios7.bin", "bios9.bin", "melonDS DS/bios9.bin",
-              "firmware.bin", "melonDS DS/firmware.bin"),
+          .media(Media.LINK),
       new SystemInfo("Virtual Boy", "virtualboy", "vb,zip")
           .core("mednafen_vb")
           .achievements(28)

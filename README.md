@@ -47,7 +47,7 @@ Settings > Emulation > Built-in emulators turns the built-in emulators off for e
 | NES | `nes` | Nestopia | |
 | Super Nintendo | `snes` | Snes9x | |
 | Nintendo 64 | `n64` | parallel_n64 (angrylion software renderer) | Mupen64Plus FZ |
-| Nintendo DS | `nds` | melonDS DS (touch screen works) | melonDS |
+| Nintendo DS | `nds` | | melonDS |
 | Virtual Boy | `virtualboy` | Beetle VB | |
 | Pokémon Mini | `pokemini` | PokeMini | |
 | Game & Watch | `gameandwatch` | Handheld Electronic (GW) | |
@@ -106,7 +106,6 @@ No BIOS is included. Put your own in `ROMs/bios/`:
 | --- | --- |
 | `gb.bin`, `gbc.bin`, `gba.bin` | Game Boy, Game Boy Color, Game Boy Advance boot intros |
 | `ps1.bin` | PlayStation |
-| `bios7.bin`, `bios9.bin`, `firmware.bin` | Nintendo DS (optional) |
 | `bios_CD_U.bin`, `bios_CD_E.bin`, `bios_CD_J.bin` | Sega CD |
 | `syscard3.pce` | PC Engine CD |
 | `lynxboot.img` | Atari Lynx |
