@@ -96,7 +96,6 @@ public class MainActivity extends Activity {
       | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
       | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
       | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
-  private boolean firstHeld, secondHeld, comboTriggered;
   private boolean leftTriggerKeyDown, rightTriggerKeyDown;
   private boolean leftTriggerAxisDown, rightTriggerAxisDown;
 
@@ -2378,30 +2377,24 @@ public class MainActivity extends Activity {
       if (handled && Sounds.played == before) Sounds.play(Sounds.Sound.SELECT);
       return handled;
     }
-    String combo = library.get("menuCombo", "Start + Select");
-    int first =
-        combo.equals("L3 + R3") ? KeyEvent.KEYCODE_BUTTON_THUMBL : KeyEvent.KEYCODE_BUTTON_SELECT;
-    int last = combo.equals("L3 + R3") ? KeyEvent.KEYCODE_BUTTON_THUMBR
-        : combo.equals("Select + X")   ? KeyEvent.KEYCODE_BUTTON_X
-                                       : KeyEvent.KEYCODE_BUTTON_START;
-    if (key == KeyEvent.KEYCODE_BUTTON_START && !firstHeld
+    if (key == KeyEvent.KEYCODE_BUTTON_START
         && (screen == Screen.RA_PROFILE || screen == Screen.RA_GAME)) {
       if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
         playRetroAchievementsGame();
       return true;
     }
-    if (key == KeyEvent.KEYCODE_BUTTON_X && !firstHeld
+    if (key == KeyEvent.KEYCODE_BUTTON_X
         && (screen == Screen.GAMES || screen == Screen.FAVOURITES)) {
       if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
         toggleFocusedFavourite();
       return true;
     }
-    if (key == KeyEvent.KEYCODE_BUTTON_X && !firstHeld && screen == Screen.INFOCENTER) {
+    if (key == KeyEvent.KEYCODE_BUTTON_X && screen == Screen.INFOCENTER) {
       if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
         dismissFocusedNotification();
       return true;
     }
-    if (key == KeyEvent.KEYCODE_BUTTON_X && !firstHeld
+    if (key == KeyEvent.KEYCODE_BUTTON_X
         && (screen == Screen.RA_PROFILE || screen == Screen.RA_GAME)) {
       if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
         reloadRetroAchievements();
@@ -2417,34 +2410,6 @@ public class MainActivity extends Activity {
     if (key == KeyEvent.KEYCODE_BUTTON_L2 || key == KeyEvent.KEYCODE_BUTTON_R2) {
       setTriggerState(key == KeyEvent.KEYCODE_BUTTON_L2, false,
           event.getAction() == KeyEvent.ACTION_DOWN);
-      return true;
-    }
-    if (key == first || key == last) {
-      boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-      if (key == first)
-        firstHeld = down;
-      else
-        secondHeld = down;
-      if (firstHeld && secondHeld && !comboTriggered) {
-        comboTriggered = true;
-        Sounds.play(Sounds.Sound.OPEN);
-        new PocketDialog.Builder(this)
-            .setItems(new String[] {getString(R.string.library), getString(R.string.settings),
-                          getString(R.string.android), getString(R.string.infocenter)},
-                (d, w) -> {
-                  if (w == 0)
-                    home();
-                  if (w == 1)
-                    settings();
-                  if (w == 2)
-                    openApps();
-                  if (w == 3)
-                    toggleInfocenter();
-                })
-            .show();
-      }
-      if (!firstHeld && !secondHeld)
-        comboTriggered = false;
       return true;
     }
     return super.dispatchKeyEvent(event);

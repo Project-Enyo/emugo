@@ -118,9 +118,10 @@ Settings > Emulation > Boot intros skips the Game Boy and PlayStation intros aga
 | B | Back |
 | R / RB | Infocenter |
 | ZL/ZR, LT/RT | Jump through long lists |
-| Start + Select | Game menu (configurable) |
 
 The **Infocenter** shows Wi-Fi and Bluetooth status, volume, brightness, now-playing controls and your notifications.
+
+While playing a built-in game, Start + Select opens the game menu. The shortcut can be changed in Settings > Controls.
 
 **Screenshots** are taken from the pause menu and collected in an album on the Home screen. From the viewer you can delete or share them.
 
