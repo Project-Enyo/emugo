@@ -7,7 +7,6 @@
     <string name="scraper_fetch">Fetch missing game data</string>
     <string name="scraper_refresh">Refresh all game data</string>
     <string name="scraper_panel">Game details panel</string>
-    <string name="scraper_second_screen">Details on second screen</string>
     <string name="scraper_region">Cover region</string>
     <string name="scraper_left">Left</string>
     <string name="scraper_right">Right</string>
@@ -17,7 +16,8 @@
     <string name="scraper_japan">Japan</string>
     <string name="scraper_france">France</string>
     <string name="scraper_germany">Germany</string>
-    <string name="scraper_select_game">Select a game to see its details.</string>
+    <string name="scraper_select_game">No game selected</string>
+    <string name="scraper_select_game_hint">Open a system and highlight a game to see its cover and details here.</string>
     <string name="scraper_status">Status</string>
     <string name="scraper_loading">Fetching game details…</string>
     <string name="scraper_no_match">No matching game found.</string>
@@ -116,10 +116,8 @@
     <string name="game_menu_shortcut">Game menu shortcut</string>
     <string name="shortcut">Shortcut</string>
     <string name="control_hints">Control hints</string>
-    <string name="second_screen">Second screen</string>
     <string name="language">Language</string>
     <string name="english">English</string>
-    <string name="emugo_on_second_screen">EmuGo! on second screen</string>
     <string name="primary">Primary</string>
     <string name="secondary">Secondary</string>
     <string name="both">Both</string>
@@ -432,4 +430,8 @@
     <string name="find_games_nearby">Find games nearby</string>
     <string name="find_games_nearby_detail">Over Wi-Fi Direct, no router needed</string>
     <string name="swap_buttons">Swap buttons (A/B, X/Y)</string>
+    <string name="use_second_screen">Use second screen</string>
+    <string name="on_second_screen">On second screen</string>
+    <string name="second_screen_apps">Second screen</string>
+    <string name="second_screen_apps_detail">Open an app on the second screen. The game keeps running here.</string>
 </resources>

@@ -72,6 +72,38 @@ final class GameInfoPanel extends ScrollView {
   View action() {
     return action != null && action.getParent() != null ? action : null;
   }
+  /** No game highlighted: a controller in a soft circle, a title and a hint, centred. */
+  private void showEmpty() {
+    content.setGravity(Gravity.CENTER);
+    android.widget.FrameLayout badge = new android.widget.FrameLayout(getContext());
+    GradientDrawable circle = new GradientDrawable();
+    circle.setShape(GradientDrawable.OVAL);
+    circle.setColor(Color.argb(28, Color.red(foreground), Color.green(foreground),
+        Color.blue(foreground)));
+    badge.setBackground(circle);
+    ImageView icon = new ImageView(getContext());
+    icon.setImageResource(R.drawable.tabler_device_gamepad);
+    icon.setColorFilter(muted);
+    badge.addView(icon, new android.widget.FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER));
+    LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(dp(88), dp(88));
+    badgeParams.gravity = Gravity.CENTER_HORIZONTAL;
+    content.addView(badge, badgeParams);
+    TextView title = label(getContext().getString(R.string.scraper_select_game), 20, true,
+        foreground);
+    title.setGravity(Gravity.CENTER);
+    LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1, -2);
+    titleParams.topMargin = dp(20);
+    content.addView(title, titleParams);
+    TextView hint = label(getContext().getString(R.string.scraper_select_game_hint), 15, false,
+        muted);
+    hint.setGravity(Gravity.CENTER);
+    hint.setMaxWidth(dp(340));
+    LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-2, -2);
+    hintParams.topMargin = dp(8);
+    hintParams.gravity = Gravity.CENTER_HORIZONTAL;
+    content.addView(hint, hintParams);
+    scrollTo(0, 0);
+  }
   private android.graphics.drawable.Drawable roundedCover(android.graphics.Bitmap image) {
     float scale = Math.min(1f, dp(250) / (float) Math.max(1, image.getHeight()));
     float radius = dp(12) / Math.max(.01f, scale);
@@ -148,9 +180,10 @@ final class GameInfoPanel extends ScrollView {
     content.removeAllViews();
     shownCover = null;
     if (game == null) {
-      content.addView(label(getContext().getString(R.string.scraper_select_game), 18, false, muted));
+      showEmpty();
       return;
     }
+    content.setGravity(Gravity.TOP);
     String title = info != null && !info.title.isEmpty() ? info.title : game.title;
     TextView heading = label(title, 22, true, foreground);
     heading.setSingleLine(true);

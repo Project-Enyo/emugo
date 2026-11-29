@@ -131,12 +131,15 @@ final class ExternalEmulators {
     // Some emulators read content through a second resolver path. An explicit grant helps.
     activity.grantUriPermission(pkg, game.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
     String name = installed.app.name;
+    android.os.Bundle options = LaunchDisplay.prepare(intent, null);
     try {
-      activity.startActivity(intent);
+      activity.startActivity(intent, options);
     } catch (Exception e) {
       Intent fallback = activity.getPackageManager().getLaunchIntentForPackage(pkg);
       if (fallback != null) {
-        activity.startActivity(fallback);
+        if (options != null)
+          fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        activity.startActivity(fallback, options);
         PocketNotice.show(
             activity, activity.getString(R.string.emulator_rejects_game_intents, name));
       } else

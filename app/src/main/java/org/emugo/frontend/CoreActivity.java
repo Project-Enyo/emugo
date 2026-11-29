@@ -165,7 +165,7 @@ public final class CoreActivity extends Activity {
     i.putExtra("fileTitle", game.fileTitle);
     i.putExtra("saveStem", game.saveStem);
     // No slide animation into the game; finish() does the same on the way out.
-    from.startActivity(i, ActivityOptions.makeCustomAnimation(from, 0, 0).toBundle());
+    from.startActivity(i, LaunchDisplay.prepare(i, ActivityOptions.makeCustomAnimation(from, 0, 0)));
   }
   @Override
   public void finish() {
@@ -1181,6 +1181,10 @@ public final class CoreActivity extends Activity {
     else if (NetGame.playTogether(system, getIntent().getStringExtra("core"), loadedRom))
       list.add(R.string.play_together);
     if (!guest && NetGame.twoControllers(system)) list.add(R.string.controllers);
+    // The second screen is free while a game runs: an app can open there.
+    if (DeviceDisplays.secondary(
+            (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE)) != null)
+      list.add(R.string.second_screen_apps);
     list.add(R.string.emulation);
     list.add(R.string.return_to_library);
     int[] items = new int[list.size()];
@@ -1201,6 +1205,8 @@ public final class CoreActivity extends Activity {
         showControllersMenu();
       } else if (item == R.string.achievements) {
         showAchievementsMenu();
+      } else if (item == R.string.second_screen_apps) {
+        showSecondScreenApps();
       } else if (item == R.string.emulation) {
         showEmulationMenu();
       } else if (item == R.string.return_to_library) {
@@ -1261,6 +1267,50 @@ public final class CoreActivity extends Activity {
     pauseScraper = null;
     pauseIiDb = null;
   }
+  /** Apps to open on the second screen; the game resumes here once one is chosen. */
+  private void showSecondScreenApps() {
+    pauseBack = this::showGameMenu;
+    android.content.pm.PackageManager pm = getPackageManager();
+    Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+    java.util.List<android.content.pm.ResolveInfo> entries = pm.queryIntentActivities(query, 0);
+    entries.removeIf(info -> info.activityInfo.packageName.equals(getPackageName()));
+    entries.sort(java.util.Comparator.comparing(
+        info -> info.loadLabel(pm).toString(), String.CASE_INSENSITIVE_ORDER));
+    String[] names = new String[entries.size()];
+    for (int i = 0; i < names.length; i++) names[i] = entries.get(i).loadLabel(pm).toString();
+    pauseMenu.replacePage(getString(R.string.second_screen_apps),
+        getString(R.string.second_screen_apps_detail), names, -1, (d, w) -> {
+          android.view.Display display = DeviceDisplays.secondary(
+              (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE));
+          Intent launch = pm.getLaunchIntentForPackage(entries.get(w).activityInfo.packageName);
+          if (display == null || launch == null) {
+            PocketNotice.show(this, R.string.second_screen_unavailable);
+            return;
+          }
+          LaunchDisplay.next(display.getDisplayId());
+          Sounds.play(Sounds.Sound.SELECT);
+          closePauseMenu(true);
+          try {
+            startActivity(launch, LaunchDisplay.prepare(launch, null));
+            // Android gives the controller to the screen that opened something last; it comes
+            // back to the game, and the app stays on the second screen for touch.
+            main.postDelayed(this::takeFocusBack, 600);
+          } catch (Exception e) {
+            PocketNotice.show(this, R.string.second_screen_unavailable);
+          }
+        });
+  }
+
+  private void takeFocusBack() {
+    if (isFinishing()) return;
+    android.app.ActivityManager manager =
+        (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+    try {
+      if (manager != null) manager.moveTaskToFront(getTaskId(), 0);
+    } catch (SecurityException ignored) {
+    }
+  }
+
   /** Switch Online style: four suspend points with screenshots, the automatic state, undo. */
   private void showSuspendMenu() {
     pauseBack = this::showGameMenu;

@@ -89,7 +89,6 @@ public class MainActivity extends Activity {
   private android.graphics.Typeface boldFont;
   private final Handler handler = new Handler(Looper.getMainLooper());
   private Presentation second;
-  private String shownSecondMode;
   private boolean shownSecondMetadata;
   private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
     @Override public void onDisplayAdded(int id) { updateSecond(); }
@@ -435,6 +434,9 @@ public class MainActivity extends Activity {
       controlHints.hint("X", getString(R.string.clear));
     if (screen == Screen.GAMES || screen == Screen.FAVOURITES)
       controlHints.hint("X", getString(R.string.favourite));
+    if ((screen == Screen.GAMES || screen == Screen.FAVOURITES || screen == Screen.APPS)
+        && secondScreenFree())
+      controlHints.hint("Y", getString(R.string.on_second_screen));
     if (screen == Screen.RA_PROFILE || screen == Screen.RA_GAME) {
       controlHints.hint("X", getString(R.string.reload));
       controlHints.hint("START", getString(R.string.play));
@@ -1301,14 +1303,12 @@ public class MainActivity extends Activity {
         new String[] {"Both", "Pause", "Launcher", "Off"},
         new String[] {getString(R.string.banners_both), getString(R.string.banners_pause),
             getString(R.string.banners_launcher), getString(R.string.off)});
-    if (DeviceDisplays.wide(getWindowManager().getDefaultDisplay()))
+    // With the details on the second screen the main screen has no side panel to place.
+    if (DeviceDisplays.wide(getWindowManager().getDefaultDisplay()) && !detailsShownOnSecond())
       choiceOption(R.string.scraper_panel, "metadataPanel",
           new String[] {"Right", "Left", "Off"},
           new String[] {getString(R.string.scraper_right), getString(R.string.scraper_left),
               getString(R.string.off)});
-    DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
-    if (DeviceDisplays.supportsSecondScreen(dm))
-      toggle(R.string.scraper_second_screen, "secondScreenMetadata", false);
     localChoice(R.string.scraper_region, "scraperRegion",
         new String[] {"wor", "us", "eu", "jp", "fr", "de"},
         new String[] {getString(R.string.scraper_worldwide), getString(R.string.scraper_usa),
@@ -1847,7 +1847,7 @@ public class MainActivity extends Activity {
     boolean visible = (scraper.configured() || iidb.configured() || cached)
         && (screen == Screen.GAMES || screen == Screen.FAVOURITES)
         && DeviceDisplays.wide(getWindowManager().getDefaultDisplay())
-        && !position.equals("Off");
+        && !position.equals("Off") && !detailsShownOnSecond();
     infoPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
     boolean left = visible && position.equals("Left");
     if ((contentArea.getChildAt(0) == infoPanel) != left) {
@@ -2029,10 +2029,11 @@ public class MainActivity extends Activity {
     booleanOption(R.string.sounds, "sounds", true);
     row(R.string.language, L10n.option(this, library.get("language", "System")),
         () -> choose(R.string.language, new String[] {"System", "English", "Deutsch"}, "language"));
-    row(R.string.second_screen, L10n.option(this, library.get("secondScreen", "Off")),
-        ()
-            -> choose(R.string.emugo_on_second_screen,
-                new String[] {"Off", "Primary", "Secondary", "Both"}, "secondScreen"));
+    // On: EmuGo! shows game details there. Off: the screen is free, and Y opens games and
+    // apps on it.
+    DisplayManager displays = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+    if (DeviceDisplays.supportsSecondScreen(displays))
+      toggle(R.string.use_second_screen, "secondScreenMetadata", true);
     booleanOption(R.string.notification_banners, "notificationBanners", true);
     row(R.string.set_as_default_launcher, "", this::requestHome);
     row(R.string.android_system_settings, "",
@@ -2556,6 +2557,7 @@ public class MainActivity extends Activity {
     restoreSelection(appsOrigin);
   }
   private void apps() {
+    appRows.clear();
     screen = Screen.APPS;
     body.removeAllViews();
     title(R.string.android);
@@ -2566,12 +2568,38 @@ public class MainActivity extends Activity {
     for (ResolveInfo info : entries) {
       if (info.activityInfo.packageName.equals(getPackageName()))
         continue;
-      row(info.loadLabel(getPackageManager()).toString(), info.activityInfo.packageName, () -> {
-        Intent launch =
-            getPackageManager().getLaunchIntentForPackage(info.activityInfo.packageName);
-        if (launch != null)
-          startActivity(launch);
-      });
+      String pkg = info.activityInfo.packageName;
+      appRows.put(row(info.loadLabel(getPackageManager()).toString(), pkg, () -> {
+        LaunchDisplay.clear();
+        launchApp(pkg);
+      }), pkg);
+    }
+  }
+  private final Map<View, String> appRows = new HashMap<>();
+  private void launchApp(String pkg) {
+    Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+    if (launch != null) startActivity(launch, LaunchDisplay.prepare(launch, null));
+  }
+  /** With EmuGo! off the second screen, Y opens the highlighted game or app there instead. */
+  private boolean secondScreenFree() {
+    DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+    return !detailsOnSecond() && DeviceDisplays.secondary(dm) != null;
+  }
+  private void launchOnSecondScreen() {
+    DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+    Display display = DeviceDisplays.secondary(dm);
+    View focused = body.findFocus();
+    if (display == null || focused == null) return;
+    Library.Game game = gameRows.get(focused);
+    String pkg = screen == Screen.APPS ? appRows.get(focused) : null;
+    if (game == null && pkg == null) return;
+    LaunchDisplay.next(display.getDisplayId());
+    if (game != null) {
+      Sounds.play(Sounds.Sound.LAUNCH);
+      GameLauncher.launch(this, library, game);
+    } else {
+      Sounds.play(Sounds.Sound.SELECT);
+      launchApp(pkg);
     }
   }
   private void pickRoms() {
@@ -2731,6 +2759,7 @@ public class MainActivity extends Activity {
   private long lastNavigation;
   private boolean swappingKeys;
   private void launch(Library.Game game) {
+    LaunchDisplay.clear();
     Sounds.play(Sounds.Sound.LAUNCH);
     GameLauncher.launch(this, library, game);
   }
@@ -2777,6 +2806,13 @@ public class MainActivity extends Activity {
         && (screen == Screen.RA_PROFILE || screen == Screen.RA_GAME)) {
       if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
         playRetroAchievementsGame();
+      return true;
+    }
+    if (key == KeyEvent.KEYCODE_BUTTON_Y
+        && (screen == Screen.GAMES || screen == Screen.FAVOURITES || screen == Screen.APPS)
+        && secondScreenFree()) {
+      if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+        launchOnSecondScreen();
       return true;
     }
     if (key == KeyEvent.KEYCODE_BUTTON_X
@@ -3052,71 +3088,60 @@ public class MainActivity extends Activity {
         break;
     }
   }
+  /**
+   * Whether game details go on the second screen: by default on every device that has one, so
+   * the bottom screen shows them and the main screen keeps the whole width for the list.
+   */
+  private boolean detailsOnSecond() {
+    DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+    return library.get("secondScreenMetadata", DeviceDisplays.supportsSecondScreen(dm));
+  }
+  /** The second screen shows the details right now, so the main screen needs no side panel. */
+  private boolean detailsShownOnSecond() {
+    DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
+    return detailsOnSecond() && DeviceDisplays.secondary(dm) != null;
+  }
   private void updateSecond() {
-    String mode = library.get("secondScreen", "Off");
-    boolean metadata = library.get("secondScreenMetadata", false);
+    updateSecondScreen();
+    // The side panel comes and goes with the details on the second screen.
+    if (contentArea != null) {
+      boolean before = infoPanel != null && infoPanel.getVisibility() == View.VISIBLE;
+      updateInfoLayout();
+      boolean after = infoPanel != null && infoPanel.getVisibility() == View.VISIBLE;
+      if (before != after) showGameInfo();
+    }
+  }
+  private void updateSecondScreen() {
+    boolean metadata = detailsOnSecond();
     DisplayManager dm = (DisplayManager) getSystemService(DISPLAY_SERVICE);
     Display display = DeviceDisplays.secondary(dm);
-    boolean wanted = (!metadata || isResumed)
-        && (metadata || !(mode.equals("Off") || mode.equals("Primary")));
+    boolean wanted = metadata && isResumed;
     if (second != null && wanted && display != null
-        && second.getDisplay().getDisplayId() == display.getDisplayId()
-        && metadata == shownSecondMetadata && mode.equals(shownSecondMode)) return;
+        && second.getDisplay().getDisplayId() == display.getDisplayId()) return;
     if (second != null) {
       second.dismiss();
       second = null;
     }
     secondInfoPanel = null;
-    if (!wanted)
-      return;
-    if (display == null)
-      return;
+    shownSecondMetadata = false;
+    if (!wanted || display == null) return;
     second = new Presentation(this, display);
-    shownSecondMode = mode;
-    shownSecondMetadata = metadata;
+    shownSecondMetadata = true;
     LinearLayout container = new LinearLayout(this);
     container.setOrientation(1);
     container.setPadding(dp(28), dp(24), dp(28), dp(24));
     container.setBackgroundColor(bg);
-    TextView heading = text("EmuGo!", 28, true);
-    container.addView(heading);
-    if (metadata) {
-      secondInfoPanel = new GameInfoPanel(this, font, boldFont, bg, fg, muted, accent);
-      container.addView(secondInfoPanel, new LinearLayout.LayoutParams(-1, 0, 1));
-      second.setContentView(container);
-      try { second.show(); showGameInfo(); }
-      catch (android.view.WindowManager.InvalidDisplayException e) {
-        second = null;
-        secondInfoPanel = null;
-      }
-      return;
-    }
-    ScrollView scroll = new ScrollView(this);
-    container.addView(scroll);
-    LinearLayout list = new LinearLayout(this);
-    list.setOrientation(1);
-    scroll.addView(list);
-    for (Library.SystemInfo s : library.visibleSystems()) {
-      TextView item =
-          text(s.name + "  ·  " + getString(R.string.n_games, library.games(s).size()), 22, false);
-      item.setPadding(0, dp(10), 0, dp(10));
-      list.addView(item);
-      item.setOnClickListener(v -> {
-        list.removeAllViews();
-        for (Library.Game g : library.games(s)) {
-          TextView game = text(g.title, 19, false);
-          game.setPadding(0, dp(10), 0, dp(10));
-          list.addView(game);
-          game.setOnClickListener(x -> launch(g));
-        }
-      });
-    }
+    // The details fill the screen; the empty state says what the screen is for.
+    secondInfoPanel = new GameInfoPanel(this, font, boldFont, bg, fg, muted, accent);
+    container.addView(secondInfoPanel, new LinearLayout.LayoutParams(-1, 0, 1));
     second.setContentView(container);
     try {
       second.show();
+      showGameInfo();
     } catch (android.view.WindowManager.InvalidDisplayException e) {
       second = null;
-      PocketNotice.show(this, R.string.second_screen_unavailable);
+      secondInfoPanel = null;
+      shownSecondMetadata = false;
     }
   }
 }

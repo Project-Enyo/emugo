@@ -7,7 +7,6 @@
     <string name="scraper_fetch">Fehlende Spieldaten laden</string>
     <string name="scraper_refresh">Alle Spieldaten aktualisieren</string>
     <string name="scraper_panel">Spieldetails anzeigen</string>
-    <string name="scraper_second_screen">Details auf dem zweiten Bildschirm</string>
     <string name="scraper_region">Region des Covers</string>
     <string name="scraper_left">Links</string>
     <string name="scraper_right">Rechts</string>
@@ -17,7 +16,8 @@
     <string name="scraper_japan">Japan</string>
     <string name="scraper_france">Frankreich</string>
     <string name="scraper_germany">Deutschland</string>
-    <string name="scraper_select_game">Wähle ein Spiel, um seine Details zu sehen.</string>
+    <string name="scraper_select_game">Kein Spiel ausgewählt</string>
+    <string name="scraper_select_game_hint">Öffne ein System und markiere ein Spiel, um hier sein Cover und seine Details zu sehen.</string>
     <string name="scraper_status">Status</string>
     <string name="scraper_loading">Spieldetails werden geladen…</string>
     <string name="scraper_no_match">Kein passendes Spiel gefunden.</string>
@@ -116,10 +116,8 @@
     <string name="game_menu_shortcut">Spielmenü-Kürzel</string>
     <string name="shortcut">Kürzel</string>
     <string name="control_hints">Steuerungshinweise</string>
-    <string name="second_screen">Zweiter Bildschirm</string>
     <string name="language">Sprache</string>
     <string name="english">Englisch</string>
-    <string name="emugo_on_second_screen">EmuGo! auf dem zweiten Bildschirm</string>
     <string name="primary">Primär</string>
     <string name="secondary">Sekundär</string>
     <string name="both">Beide</string>
@@ -432,4 +430,8 @@
     <string name="find_games_nearby">Spiele in der Nähe finden</string>
     <string name="find_games_nearby_detail">Über Wi-Fi Direct, ohne Router</string>
     <string name="swap_buttons">Tasten tauschen (A/B, X/Y)</string>
+    <string name="use_second_screen">Zweiten Bildschirm nutzen</string>
+    <string name="on_second_screen">Auf zweitem Bildschirm</string>
+    <string name="second_screen_apps">Zweiter Bildschirm</string>
+    <string name="second_screen_apps_detail">Öffne eine App auf dem zweiten Bildschirm. Das Spiel läuft hier weiter.</string>
 </resources>

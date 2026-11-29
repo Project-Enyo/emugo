@@ -79,7 +79,7 @@ final class RetroArchLauncher {
                   (dialog, which) -> {
                     Intent open = manager.getLaunchIntentForPackage(installed.packageName);
                     if (open != null)
-                      activity.startActivity(open);
+                      activity.startActivity(open, LaunchDisplay.prepare(open, null));
                     finished.run();
                   })
               .setNegativeButton(R.string.close, (dialog, which) -> finished.run())
@@ -115,7 +115,7 @@ final class RetroArchLauncher {
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     intent.setClipData(ClipData.newUri(activity.getContentResolver(), "Game", game.uri));
     try {
-      activity.startActivity(intent);
+      activity.startActivity(intent, LaunchDisplay.prepare(intent, null));
     } catch (Exception error) {
       PocketNotice.show(activity,
           activity.getString(R.string.retroarch_could_not_open_this_game_x, error.getMessage()));
