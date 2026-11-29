@@ -193,6 +193,24 @@ JNIEXPORT jstring JNICALL Java_org_emugo_frontend_DiscordPresence_nativeUserName
   return e->NewStringUTF(out.c_str());
 }
 
+JNIEXPORT jstring JNICALL Java_org_emugo_frontend_DiscordPresence_nativeAvatarUrl(JNIEnv* e,
+                                                                                    jclass) {
+  auto current = api<bool (*)(DClient*, DUser*)>("Discord_Client_GetCurrentUserV2");
+  // Animated avatars as GIF are not wanted; both types ask for PNG (2).
+  auto avatarUrl = api<void (*)(DUser*, int, int, DString*)>("Discord_UserHandle_AvatarUrl");
+  auto dropUser = api<void (*)(DUser*)>("Discord_UserHandle_Drop");
+  auto freeFn = api<void (*)(void*)>("Discord_Free");
+  if (!client.opaque || !current || !avatarUrl) return e->NewStringUTF("");
+  DUser user{};
+  if (!current(&client, &user)) return e->NewStringUTF("");
+  DString url{};
+  avatarUrl(&user, 2, 2, &url);
+  std::string out = copy(url);
+  if (freeFn && url.ptr) freeFn(url.ptr);
+  if (dropUser) dropUser(&user);
+  return e->NewStringUTF(out.c_str());
+}
+
 JNIEXPORT void JNICALL Java_org_emugo_frontend_DiscordPresence_nativeSetPresence(
     JNIEnv* e, jclass, jstring details, jstring state, jstring largeImage, jstring largeText,
     jstring smallImage, jstring smallText, jlong startMillis) {

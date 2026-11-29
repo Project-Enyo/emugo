@@ -21,17 +21,54 @@ public final class CoreActivity extends Activity {
   static native String nativeRun(
       CoreActivity owner, String core, String rom, String work, String saves, boolean autoStates);
   static native void nativeStop();
+  private static final Object CORE_LOCK = new Object();
+  /** Game Boy link play runs two linked Game Boys in this core, in lockstep like a console. */
+  static final String DUAL_CORE = "tgbdual";
+  /** Wi-Fi Direct group handed to the restarted game of a host. */
+  private static WifiDirect handedWifi;
   static native void nativePause(boolean value);
-  static native void nativeButtons(int bits);
+  static native void nativeButtons(int port, int bits);
   static native void nativeAutoStates(boolean value);
   static native void nativeSetVariable(String key, String value);
-  static native void nativeAxes(int leftX, int leftY, int rightX, int rightY);
+  /** Core options this game runs with; a network guest must run with the same. */
+  private final java.util.Map<String, String> coreOptions = new java.util.LinkedHashMap<>();
+  private void setOption(String key, String value) {
+    coreOptions.put(key, value);
+    nativeSetVariable(key, value);
+  }
+  static native void nativeAxes(int port, int leftX, int leftY, int rightX, int rightY);
+  static native void nativeNetRemote(int frame, int buttons, int lx, int ly, int rx, int ry);
   /** Serves fd under path through the VFS; returns the host's duplicate of fd, or -1. */
   static native int nativeMapFile(String path, int fd);
   static native void nativePointer(int x, int y, boolean pressed);
   static native void nativeClearFiles();
   static native void nativeFlush();
   static native void nativeSaveState();
+  /** Runs a state command on the core thread; see Command in core.cpp. */
+  static native void nativeCommand(int kind, String path, int index);
+  static native void nativeRewind(boolean enabled);
+  private static final int SAVE_SLOT = 1, LOAD_SLOT = 2, UNDO_LOAD = 3, REWIND_OPEN = 4,
+                           REWIND_SEEK = 5, REWIND_RESUME = 6, REWIND_CANCEL = 7, NET_HOST = 8,
+                           NET_GUEST = 9, NET_STOP = 10, NET_RESYNC_SAVE = 11,
+                           NET_RESYNC_LOAD = 12, RELOAD = 13;
+  /** The link cable's port, one of the 56400 to 56420 Gambatte offers; the host is the server. */
+  private String linkPort = "56400";
+
+  /**
+   * A free port for the cable's server. One from an earlier session can still be taken: Gambatte
+   * releases it only when the core shuts down completely, not when a game reloads.
+   */
+  private static String freeLinkPort() {
+    for (int port = 56400; port <= 56420; port++) {
+      try (java.net.ServerSocket probe = new java.net.ServerSocket()) {
+        probe.setReuseAddress(false);
+        probe.bind(new java.net.InetSocketAddress(port));
+        return String.valueOf(port);
+      } catch (IOException taken) {
+      }
+    }
+    return "56400";
+  }
   private final java.util.concurrent.ExecutorService saveSync =
       java.util.concurrent.Executors.newSingleThreadExecutor();
   private FrameView frame;
@@ -39,8 +76,51 @@ public final class CoreActivity extends Activity {
   private Dialog pauseDialog;
   private Runnable pauseBack;
   private AudioTrack audio;
-  private int bits;
-  private boolean firstHeld, secondHeld, comboTriggered, menuShown, paused;
+  // Pressed buttons per player: from keys, and from hats, sticks and analog triggers.
+  private final int[] keyBits = new int[2], hatBits = new int[2];
+  private final Players players = new Players(this::onPlayerTwo);
+  private boolean firstHeld, secondHeld, comboTriggered, menuShown;
+  private volatile boolean paused;
+  private Rumble rumble, rumbleTwo;
+  // Network play. net is set while a session runs (host: from the join on; guest: always).
+  private volatile NetSession net;
+  private boolean guest;
+  /** A host whose game restarted with the two-Game-Boy core for a session. */
+  private boolean relaunchedHost;
+  /** A link cable session (Game Boy): each device runs its own game. */
+  private boolean link;
+  /**
+   * A guest that plays in a scratch folder, saving nothing: always in lockstep sessions, and in
+   * link sessions with a borrowed game. A guest with its own game keeps its own saves.
+   */
+  private boolean scratch;
+  private final java.util.concurrent.CountDownLatch linkGo = new java.util.concurrent.CountDownLatch(1);
+  private WifiDirect wifi;
+  private java.net.ServerSocket server;
+  private NetGame netGame;
+  private File loadedRom, runningCore;
+  private TextView netStatus;
+  private boolean netPlaying;
+  private SuspendPoints suspendPoints;
+  private boolean undoAvailable;
+  // Waiting for the core: the suspend point being saved and its screenshot.
+  private int savingSlot;
+  private Bitmap savingShot;
+  // Rewind timeline (main thread).
+  private RewindOverlay rewindOverlay;
+  private boolean rewindOpen, rewindReady;
+  private int rewindSteps, rewindPosition, rewindDirection;
+  private float secondsPerStep;
+  private boolean zlKey, zrKey, zlAxis, zrAxis;
+  private int repeatCount;
+  private final Runnable rewindRepeat = new Runnable() {
+    public void run() {
+      if (!rewindOpen || rewindDirection == 0) return;
+      stepRewind(rewindDirection);
+      repeatCount++;
+      main.postDelayed(this, repeatCount < 6 ? 120 : 45);
+    }
+  };
   // Set when the screen locked or the app left the foreground: the pause menu opens on return.
   private boolean pausedInBackground;
   private volatile boolean coreRunning;
@@ -57,7 +137,6 @@ public final class CoreActivity extends Activity {
   private final Handler main = new Handler(Looper.getMainLooper());
   private String system;
   private boolean analogSystem;
-  private int axisBits;
   private Banner raPopup;
   private long playStarted;
   private String raGameImage;
@@ -103,6 +182,33 @@ public final class CoreActivity extends Activity {
     system = getIntent().getStringExtra("system");
     analogSystem = "n64".equals(system);
     saveStem = getIntent().getStringExtra("saveStem");
+    guest = getIntent().getBooleanExtra("netGuest", false);
+    relaunchedHost = getIntent().getBooleanExtra("netHost", false);
+    if (relaunchedHost) {
+      net = NetSession.current;
+      if (net == null || net.closed()) {
+        finish();
+        return;
+      }
+      // Letting the guest in led straight here, so the session starts reading now.
+      net.setInputs(CoreActivity::nativeNetRemote);
+      net.start(netListener);
+      for (int i = 0; i < 3; i++) main.postDelayed(net::ping, 150L * i);
+      wifi = handedWifi;
+      handedWifi = null;
+    }
+    link = guest && getIntent().getBooleanExtra("netLink", false);
+    scratch = guest && !(link && getIntent().getBooleanExtra("netOwnGame", false))
+        || relaunchedHost;
+    if (guest) {
+      net = NetSession.current;
+      if (net == null || net.closed()) {
+        finish();
+        return;
+      }
+      net.setListener(netListener);
+      net.setInputs(CoreActivity::nativeNetRemote);
+    }
     autoStates = library.autoStates(Library.gameKey(system, saveStem));
     String combo = library.get("menuCombo", "Start + Select");
     firstKey =
@@ -115,6 +221,13 @@ public final class CoreActivity extends Activity {
     setPaused(false); // a pause left over from the previous game
     frame = new FrameView();
     setContentView(frame);
+    rumble = library.get("rumble", true) ? new Rumble(this, true) : null;
+    rumbleTwo = library.get("rumble", true) ? new Rumble(this, false) : null;
+    Sounds.init(this);
+    nativeRewind(library.get("rewind", true));
+    applyBorders();
+    DiscordPresence.avatarUrl(this); // refreshes the remembered avatar while on the main thread
+    PlayerAvatar.load(this, library, frame::setAvatar);
     TextView loading = new TextView(this);
     loading.setText(getString(R.string.preparing_x, gameTitle));
     loading.setTextColor(-1);
@@ -130,25 +243,38 @@ public final class CoreActivity extends Activity {
       String raw = getIntent().getStringExtra("uri");
       if (coreName == null || raw == null)
         throw new IOException(getString(R.string.missing_game));
-      work = new File(getFilesDir(), "run/" + fileTitle.replaceAll("[^a-zA-Z0-9._-]", "_"));
+      // A guest plays in a scratch folder that is deleted afterwards: the host's game and saves
+      // must not mix with this device's own.
+      work = scratch ? new File(getFilesDir(), "run/.netplay")
+                     : new File(getFilesDir(), "run/" + fileTitle.replaceAll("[^a-zA-Z0-9._-]", "_"));
+      if (scratch) deleteTree(work);
       work.mkdirs();
       saves = info != null && info.ownSaves ? new File(work, "saves") : work;
       saves.mkdirs();
+      if (guest) autoStates = false; // a session starts from the host's power-on
       if (!autoStates) new File(work, "state.sav").delete();
-      restoreSave();
+      // The restarted host loads its save but writes nothing back: the two-Game-Boy core keeps
+      // save memory differently and must not touch the real one.
+      if (!scratch || relaunchedHost) restoreSave();
       File core;
+      String sessionCore = getIntent().getStringExtra("corePath");
       try {
-        core = downloadCore(coreName);
+        // A guest runs exactly the host's core build.
+        core = sessionCore != null ? new File(sessionCore) : downloadCore(coreName);
       } catch (IOException e) {
         throw new CoreFailure(e.getMessage());
       }
+      runningCore = core;
       Library.Media media = info == null ? Library.Media.COPY : info.media;
       Uri game = Uri.parse(raw);
-      File rom = media == Library.Media.LINK ? linkDisc(game)
+      File rom = guest && NetGame.borrowed != null ? linkBorrowed()
+          : media == Library.Media.LINK ? linkDisc(game)
           : media == Library.Media.ARCHIVE   ? linkArchive(game)
           : media == Library.Media.FOLDER    ? linkFolder(game)
                                              : copyGame(game);
-      prepareBios();
+      loadedRom = rom;
+      if (guest) applyHostSetup();
+      else prepareBios();
       try {
         prepareAssets();
       } catch (IOException e) {
@@ -156,16 +282,41 @@ public final class CoreActivity extends Activity {
       }
       if ("n64".equals(system)) {
         // The host draws in software only, so parallel_n64 uses its software RDP.
-        nativeSetVariable("parallel-n64-gfxplugin", "angrylion");
-        nativeSetVariable("parallel-n64-rspplugin", "auto");
+        setOption("parallel-n64-gfxplugin", "angrylion");
+        setOption("parallel-n64-rspplugin", "auto");
       }
       raActive = RaBridge.prepare(this, library, system, raListener);
+      suspendPoints = new SuspendPoints(this, library, work, saveStem != null ? saveStem : safeTitle());
       main.post(() -> ((ViewGroup) loading.getParent()).removeView(loading));
       coreRunning = true;
       String error;
       try {
-        error = nativeRun(this, core.getAbsolutePath(), rom.getAbsolutePath(),
-            work.getAbsolutePath(), saves.getAbsolutePath(), autoStates);
+        if (DUAL_CORE.equals(coreName)) dualScreen(guest ? 2 : 1);
+        if (relaunchedHost) {
+          // The guest gets the setup of this, the restarted game, and says READY when it runs.
+          NetGame description = describeGame();
+          byte[] setup = setupPayload();
+          main.post(() -> {
+            netGame = description;
+            setPaused(true);
+            raPopup.show(getString(R.string.getting_ready),
+                getString(R.string.x_is_getting_ready, net.peerName), null);
+            net.send(NetSession.SETUP, setup);
+            net.send(NetSession.GAME, description.encode());
+          });
+        }
+        // The host sends its state once this side runs the game; with a link cable, it first
+        // opens the cable's server and then says go.
+        if (guest) net.send(NetSession.READY, new byte[0]);
+        if (link) {
+          if (!linkGo.await(30, java.util.concurrent.TimeUnit.SECONDS))
+            throw new IOException(getString(R.string.could_not_start_session));
+        }
+        // One emulator at a time: a game restarting with another core waits for the old one.
+        synchronized (CORE_LOCK) {
+          error = nativeRun(this, core.getAbsolutePath(), rom.getAbsolutePath(),
+              work.getAbsolutePath(), saves.getAbsolutePath(), autoStates);
+        }
       } finally {
         coreRunning = false;
       }
@@ -177,10 +328,20 @@ public final class CoreActivity extends Activity {
       } catch (InterruptedException ignored) {
       }
       syncSave(true);
+      if (guest || relaunchedHost) {
+        nativeClearFiles();
+        if (scratch) deleteTree(work);
+        NetGame.forgetBorrowed();
+      }
       main.post(this::finish);
     } catch (Exception e) {
       Library.Game game = currentGame();
-      if (e instanceof CoreFailure && game != null
+      if (guest) {
+        NetSession session = net;
+        if (session != null) session.leave();
+        NetGame.forgetBorrowed();
+      }
+      if (!guest && e instanceof CoreFailure && game != null
           && (ExternalEmulators.find(this, game.system) != null
               || RetroArchLauncher.canRun(this, game))) {
         // The built-in core is unavailable or broken: the standalone app or RetroArch takes
@@ -243,11 +404,11 @@ public final class CoreActivity extends Activity {
       destination.delete();
     }
     boolean intro = library.get("bootIntros", true) && destination.length() > 0;
-    nativeSetVariable("gambatte_gb_bootloader", intro ? "enabled" : "disabled");
-    nativeSetVariable("mgba_use_bios", destination.length() > 0 ? "ON" : "OFF");
-    nativeSetVariable("mgba_skip_bios", intro ? "OFF" : "ON");
-    nativeSetVariable("pcsx_rearmed_bios", "auto");
-    nativeSetVariable("pcsx_rearmed_show_bios_bootlogo", intro ? "enabled" : "disabled");
+    setOption("gambatte_gb_bootloader", intro ? "enabled" : "disabled");
+    setOption("mgba_use_bios", destination.length() > 0 ? "ON" : "OFF");
+    setOption("mgba_skip_bios", intro ? "OFF" : "ON");
+    setOption("pcsx_rearmed_bios", "auto");
+    setOption("pcsx_rearmed_show_bios_bootlogo", intro ? "enabled" : "disabled");
   }
   /** Cartridge games: copied into the work folder, a .zip unpacked to its first file. */
   private File copyGame(Uri uri) throws IOException {
@@ -567,8 +728,17 @@ public final class CoreActivity extends Activity {
     int n = s.lastIndexOf('.');
     return n < 0 ? ".rom" : s.substring(n);
   }
+  /** Called by the core thread; pixels is reused by the host and only valid during the call. */
   void onFrame(int[] pixels, int width, int height) {
     frame.update(pixels, width, height);
+  }
+  /** Called by the core thread when the game changes a player's rumble motors (0..0xffff). */
+  void onRumble(int port, int strong, int weak) {
+    // In network play only this device's own player rumbles here.
+    NetSession session = net;
+    int local = session == null ? port : port == session.localPort() ? 0 : -1;
+    Rumble r = local == 0 ? rumble : local == 1 ? rumbleTwo : null;
+    if (r != null) r.set(strong, weak);
   }
   void onAudioFormat(int sampleRate) {
     audio = new AudioTrack.Builder()
@@ -581,18 +751,31 @@ public final class CoreActivity extends Activity {
                         .setSampleRate(sampleRate)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .build())
+                // Room for a quarter second, but only 50 ms used at first: emulation is paced by
+                // this buffer, so whatever it holds is how far the sound lags the picture.
                 .setBufferSizeInBytes(Math.max(
                     AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO,
-                        AudioFormat.ENCODING_PCM_16BIT) * 2,
-                    sampleRate * 4 / 12))
+                        AudioFormat.ENCODING_PCM_16BIT),
+                    sampleRate * 4 / 4))
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
+    audioTarget = Math.max(sampleRate / 20, 256);
+    audio.setBufferSizeInFrames(audioTarget);
+    audioUnderruns = 0;
+    android.util.Log.i("EmuGo-audio", sampleRate + " Hz, buffer " + audio.getBufferSizeInFrames()
+        + " of " + audio.getBufferCapacityInFrames() + " frames");
     if (!paused) audio.play();
   }
   /** Pauses the core and silences already-buffered audio at the same moment. */
   private void setPaused(boolean value) {
+    NetSession session = net;
+    if (session != null && netPlaying && value != paused)
+      session.send(NetSession.PAUSE, new byte[] {(byte) (value ? 1 : 0)});
     paused = value;
     nativePause(value);
+    for (Rumble r : new Rumble[] {rumble, rumbleTwo})
+      if (r != null) r.setPaused(value);
     AudioTrack a = audio;
     if (a == null) return;
     try {
@@ -605,10 +788,48 @@ public final class CoreActivity extends Activity {
     } catch (IllegalStateException ignored) {
     }
   }
-  void onAudio(short[] pcm) {
+  /**
+   * Called by the core thread once per frame. Waits until the AudioTrack has room for all of it,
+   * which paces emulation by the audio clock. Returns false when it could not pace (no track,
+   * paused, closing), so the host falls back to its timer.
+   */
+  private int audioTarget, audioUnderruns;
+
+  boolean onAudio(short[] pcm, int length) {
     AudioTrack a = audio;
-    if (a != null)
-      a.write(pcm, 0, pcm.length, AudioTrack.WRITE_NON_BLOCKING);
+    if (a == null || paused) return false;
+    // A core that cannot keep up makes the sound run dry; it gets a little more buffer each
+    // time, up to the track's capacity.
+    int underruns = a.getUnderrunCount();
+    if (underruns > audioUnderruns) {
+      audioUnderruns = underruns;
+      int bigger = Math.min(a.getBufferCapacityInFrames(), audioTarget + audioTarget / 4);
+      int result = bigger > audioTarget ? a.setBufferSizeInFrames(bigger) : -1;
+      if (result > 0) {
+        audioTarget = result;
+        android.util.Log.i("EmuGo-audio", "underrun, buffer now " + audioTarget + " frames");
+      }
+    }
+    int offset = 0;
+    long deadline = System.nanoTime() + 250_000_000L;
+    try {
+      while (offset < length) {
+        int written = a.write(pcm, offset, length - offset, AudioTrack.WRITE_NON_BLOCKING);
+        if (written < 0) return false;
+        offset += written;
+        if (offset >= length) break;
+        // A stalled track (paused by the system, disconnected output) must not freeze the game.
+        if (paused || !coreRunning || System.nanoTime() > deadline) return false;
+        try {
+          Thread.sleep(1);
+        } catch (InterruptedException e) {
+          return false;
+        }
+      }
+    } catch (IllegalStateException e) {
+      return false;
+    }
+    return true;
   }
   private String safeTitle() {
     return fileTitle.replaceAll("[^a-zA-Z0-9._-]", "_");
@@ -638,7 +859,7 @@ public final class CoreActivity extends Activity {
    * automatic state. Battery files use the ROM's file name, like RetroArch.
    */
   private synchronized void syncSave(boolean includeState) {
-    if (work == null || library.root == null)
+    if (work == null || library.root == null || scratch)
       return;
     try {
       Uri dir = library.ensureEmugo();
@@ -746,12 +967,72 @@ public final class CoreActivity extends Activity {
     } catch (Exception ignored) {
     }
   }
+  /** Called by the core thread when a nativeCommand finished. */
+  void onCommand(int kind, int value) {
+    main.post(() -> commandDone(kind, value));
+  }
+  private void commandDone(int kind, int value) {
+    if (isFinishing()) return;
+    if (kind >= NET_HOST) {
+      netCommandDone(kind, value);
+      return;
+    }
+    switch (kind) {
+      case SAVE_SLOT: {
+        int slot = savingSlot;
+        Bitmap shot = savingShot;
+        savingShot = null;
+        if (value == 0) {
+          PocketNotice.show(this, R.string.suspend_point_failed);
+          return;
+        }
+        saveSync.execute(() -> {
+          try {
+            suspendPoints.store(slot, shot);
+            main.post(() -> PocketNotice.show(this, getString(R.string.suspend_point_saved_x, slot)));
+          } catch (Exception e) {
+            main.post(() -> PocketNotice.show(this, R.string.suspend_point_failed));
+          }
+        });
+        break;
+      }
+      case LOAD_SLOT:
+        if (value != 0) {
+          undoAvailable = true;
+          PocketNotice.show(this, R.string.suspend_point_loaded);
+        } else {
+          PocketNotice.show(this, R.string.suspend_point_failed);
+        }
+        break;
+      case UNDO_LOAD:
+        if (value != 0) {
+          undoAvailable = false;
+          PocketNotice.show(this, R.string.load_undone);
+        }
+        break;
+      case REWIND_OPEN:
+        rewindSteps = value & 0xffff;
+        secondsPerStep = (value >>> 16) / 1000f;
+        if (!rewindOpen) return;
+        if (rewindSteps == 0) {
+          PocketNotice.show(this, R.string.nothing_to_rewind);
+          finishRewind(REWIND_CANCEL, true);
+          return;
+        }
+        rewindReady = true;
+        rewindOverlay.show(rewindSteps, rewindPosition, secondsPerStep);
+        break;
+      default:
+        break;
+    }
+  }
   private void menu() {
     if (menuShown)
       return;
     menuShown = true;
     setPaused(true);
     pauseMenu = new PocketDialog.Builder(this)
+        .nearTop()
         .keepOpenOnItemClick()
         .setOnCancelListener(d -> {
           menuShown = false;
@@ -777,21 +1058,42 @@ public final class CoreActivity extends Activity {
   }
   private void showGameMenu() {
     pauseBack = () -> closePauseMenu(true);
-    int[] items = raActive
-        ? new int[] {R.string.resume_game, R.string.take_screenshot, R.string.achievements,
-              R.string.emulation, R.string.return_to_library}
-        : new int[] {R.string.resume_game, R.string.take_screenshot, R.string.emulation,
-              R.string.return_to_library};
+    java.util.List<Integer> list = new ArrayList<>();
+    list.add(R.string.resume_game);
+    // Suspend points and rewind would pull the game away from the other player.
+    if (net == null) list.add(R.string.suspend_points);
+    list.add(R.string.take_screenshot);
+    if (raActive) list.add(R.string.achievements);
+    // Only where the console has a second player: two controllers, or a link cable.
+    if (net != null) list.add(R.string.leave_session);
+    else if (NetGame.playTogether(system, getIntent().getStringExtra("core")))
+      list.add(R.string.play_together);
+    if (!guest && NetGame.twoControllers(system)) list.add(R.string.controllers);
+    list.add(R.string.emulation);
+    list.add(R.string.return_to_library);
+    int[] items = new int[list.size()];
+    for (int i = 0; i < items.length; i++) items[i] = list.get(i);
     pauseMenu.replacePage(gameTitle, labels(items), -1, (d, choice) -> {
       int item = items[choice];
       if (item == R.string.take_screenshot) {
+        Sounds.play(Sounds.Sound.SHUTTER);
         Screenshots.save(this, library, frame.snapshot(), gameTitle);
         closePauseMenu(true);
+      } else if (item == R.string.suspend_points) {
+        showSuspendMenu();
+      } else if (item == R.string.play_together) {
+        showPlayTogetherMenu();
+      } else if (item == R.string.leave_session) {
+        leaveSession();
+      } else if (item == R.string.controllers) {
+        showControllersMenu();
       } else if (item == R.string.achievements) {
         showAchievementsMenu();
       } else if (item == R.string.emulation) {
         showEmulationMenu();
       } else if (item == R.string.return_to_library) {
+        NetSession session = net;
+        if (session != null) session.leave();
         closePauseMenu(false);
         setPaused(true);
         nativeStop();
@@ -801,6 +1103,953 @@ public final class CoreActivity extends Activity {
       }
     });
   }
+  /** Switch Online style: four suspend points with screenshots, the automatic state, undo. */
+  private void showSuspendMenu() {
+    pauseBack = this::showGameMenu;
+    SuspendPoints points = suspendPoints;
+    if (points == null) return;
+    Bitmap shot = frame.snapshot();
+    new Thread(() -> {
+      java.util.List<SuspendPoints.Slot> slots = points.list();
+      main.post(() -> {
+        if (pauseMenu == null) return;
+        showSuspendEntries(slots, shot);
+      });
+    }, "EmuGo-suspend").start();
+  }
+  private void showSuspendEntries(java.util.List<SuspendPoints.Slot> slots, Bitmap shot) {
+    java.util.List<RichRow.Entry> entries = new ArrayList<>();
+    java.util.List<Runnable> actions = new ArrayList<>();
+    if (undoAvailable) {
+      entries.add(new RichRow.Entry(getString(R.string.undo_last_load),
+          getString(R.string.undo_last_load_detail), null, null, false));
+      actions.add(() -> {
+        nativeCommand(UNDO_LOAD, null, 0);
+        closePauseMenu(true);
+      });
+    }
+    File auto = work == null ? null : new File(work, "state.sav");
+    if (autoStates && auto != null && auto.exists()) {
+      entries.add(new RichRow.Entry(getString(R.string.automatic_state),
+          when(auto.lastModified()), null, null, false));
+      actions.add(() -> confirmLoad(getString(R.string.automatic_state), () -> {
+        nativeCommand(LOAD_SLOT, auto.getAbsolutePath(), 0);
+        closePauseMenu(true);
+      }, this::showSuspendMenu));
+    }
+    for (SuspendPoints.Slot slot : slots) {
+      String title = getString(R.string.suspend_point_x, slot.number);
+      String image = slot.image == null ? null : slot.image + "#" + slot.time;
+      RichRow.Entry entry = new RichRow.Entry(title,
+          slot.exists() ? when(slot.time) : getString(R.string.empty), null,
+          slot.exists() ? image : null, !slot.exists());
+      entries.add(slot.exists() && image != null ? entry.wide() : entry);
+      actions.add(() -> showSlotMenu(slot, shot));
+    }
+    pauseMenu.replaceEntries(getString(R.string.suspend_points), null,
+        entries.toArray(new RichRow.Entry[0]), index -> actions.get(index).run());
+  }
+  private String when(long time) {
+    return android.text.format.DateUtils.formatDateTime(this, time,
+        android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME
+            | android.text.format.DateUtils.FORMAT_ABBREV_MONTH);
+  }
+  private void showSlotMenu(SuspendPoints.Slot slot, Bitmap shot) {
+    pauseBack = this::showSuspendMenu;
+    String title = getString(R.string.suspend_point_x, slot.number);
+    int[] items = slot.exists()
+        ? new int[] {R.string.load_suspend_point, R.string.save_here, R.string.delete}
+        : new int[] {R.string.save_here};
+    pauseMenu.replacePage(title, labels(items), -1, (d, choice) -> {
+      int item = items[choice];
+      if (item == R.string.load_suspend_point) {
+        confirmLoad(title, () -> loadSlot(slot), () -> showSlotMenu(slot, shot));
+      } else if (item == R.string.save_here) {
+        if (!slot.exists()) {
+          saveSlot(slot.number, shot);
+          return;
+        }
+        pauseBack = () -> showSlotMenu(slot, shot);
+        pauseMenu.replacePage(getString(R.string.overwrite_x, title),
+            labels(R.string.cancel, R.string.overwrite), 0, (d2, w) -> {
+              if (w == 1) saveSlot(slot.number, shot);
+              else showSlotMenu(slot, shot);
+            });
+      } else if (item == R.string.delete) {
+        pauseBack = () -> showSlotMenu(slot, shot);
+        pauseMenu.replacePage(getString(R.string.delete_x, title),
+            labels(R.string.cancel, R.string.delete), 0, (d2, w) -> {
+              if (w != 1) {
+                showSlotMenu(slot, shot);
+                return;
+              }
+              new Thread(() -> {
+                suspendPoints.delete(slot);
+                main.post(this::showSuspendMenu);
+              }, "EmuGo-suspend").start();
+            });
+      }
+    });
+  }
+  /** Loading replaces the current game; Undo last load brings it back. */
+  private void confirmLoad(String title, Runnable load, Runnable back) {
+    pauseBack = back;
+    pauseMenu.replacePage(getString(R.string.load_x, title),
+        labels(R.string.cancel, R.string.load_suspend_point), 1, (d, w) -> {
+          if (w == 1) load.run();
+          else back.run();
+        });
+  }
+  private void loadSlot(SuspendPoints.Slot slot) {
+    closePauseMenu(false);
+    new Thread(() -> {
+      try {
+        File state = suspendPoints.fetch(slot);
+        nativeCommand(LOAD_SLOT, state.getAbsolutePath(), 0);
+      } catch (Exception e) {
+        main.post(() -> PocketNotice.show(this, R.string.suspend_point_failed));
+      }
+      main.post(() -> setPaused(false));
+    }, "EmuGo-suspend").start();
+  }
+  private void saveSlot(int number, Bitmap shot) {
+    savingSlot = number;
+    savingShot = shot == null ? null
+        : Bitmap.createScaledBitmap(shot, 480, Math.max(1, 480 * shot.getHeight() / shot.getWidth()),
+            true);
+    nativeCommand(SAVE_SLOT, suspendPoints.stagingFile(number).getAbsolutePath(), 0);
+    closePauseMenu(true);
+  }
+  // Rewind: ZL+ZR pauses on a timeline; L and R move through it, A resumes there, B cancels.
+  private void openRewind() {
+    if (rewindOpen || menuShown || !coreRunning || !library.get("rewind", true) || net != null)
+      return;
+    rewindOpen = true;
+    rewindReady = false;
+    rewindPosition = 0;
+    rewindDirection = 0;
+    releaseAll();
+    setPaused(true);
+    Sounds.play(Sounds.Sound.REWIND);
+    rewindOverlay = new RewindOverlay(this, library);
+    addContentView(rewindOverlay, new ViewGroup.LayoutParams(-1, -1));
+    rewindOverlay.show(0, 0, 0);
+    nativeCommand(REWIND_OPEN, null, 0);
+  }
+  /** direction 1 goes back in time, -1 forward. */
+  private void stepRewind(int direction) {
+    if (!rewindReady) return;
+    int next = Math.max(0, Math.min(rewindSteps, rewindPosition + direction));
+    if (next == rewindPosition) return;
+    rewindPosition = next;
+    rewindOverlay.show(rewindSteps, rewindPosition, secondsPerStep);
+    nativeCommand(REWIND_SEEK, null, rewindPosition);
+  }
+  private void finishRewind(int how, boolean resume) {
+    if (!rewindOpen) return;
+    rewindOpen = false;
+    rewindReady = false;
+    rewindDirection = 0;
+    main.removeCallbacks(rewindRepeat);
+    nativeCommand(how, null, 0);
+    if (rewindOverlay != null) ((ViewGroup) rewindOverlay.getParent()).removeView(rewindOverlay);
+    rewindOverlay = null;
+    if (resume) setPaused(false);
+  }
+  /** Starts moving through the timeline (1 back, -1 forward) until released (0). */
+  private void holdRewind(int direction) {
+    if (direction == rewindDirection) return;
+    rewindDirection = direction;
+    main.removeCallbacks(rewindRepeat);
+    if (direction == 0) return;
+    repeatCount = 0;
+    stepRewind(direction);
+    main.postDelayed(rewindRepeat, 350);
+  }
+  // The D-pad as a hat or the left stick, pushed left or right on the timeline.
+  private int stickDirection;
+  private boolean rewindKey(KeyEvent e) {
+    int code = e.getKeyCode();
+    boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+    int direction = code == KeyEvent.KEYCODE_BUTTON_L1 || code == KeyEvent.KEYCODE_DPAD_LEFT ? 1
+        : code == KeyEvent.KEYCODE_BUTTON_R1 || code == KeyEvent.KEYCODE_DPAD_RIGHT          ? -1
+                                                                                             : 0;
+    if (direction != 0) {
+      if (down && e.getRepeatCount() == 0) holdRewind(direction);
+      else if (!down && rewindDirection == direction) holdRewind(0);
+      return true;
+    }
+    if (down && e.getRepeatCount() == 0) {
+      if (code == KeyEvent.KEYCODE_BUTTON_A && rewindReady)
+        finishRewind(REWIND_RESUME, true);
+      else if (code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_BACK)
+        finishRewind(REWIND_CANCEL, true);
+    }
+    return true;
+  }
+  /** ZL and ZR held together, as keys or as analog triggers, open the timeline. */
+  private void triggersChanged() {
+    if ((zlKey || zlAxis) && (zrKey || zrAxis)) main.post(this::openRewind);
+  }
+  private void applyBorders() {
+    String style = Borders.style(library);
+    frame.setBorderStyle(style);
+    if (Borders.CONSOLE.equals(style) && Borders.hasConsoleBezel(system))
+      new Thread(() -> {
+        Bitmap bezel = Borders.consoleBezel(this, system);
+        main.post(() -> frame.setBezel(bezel));
+      }, "EmuGo-bezel").start();
+    else
+      frame.setBezel(null);
+  }
+  // ---- Network play ----
+
+  /** This player's name for the other side: Discord, RetroAchievements or the device. */
+  static String playerName(Context context, Library library) {
+    String name = DiscordPresence.userName();
+    if (name == null || name.isEmpty()) name = library.get("raUser", "");
+    if (name == null || name.isEmpty())
+      name = android.provider.Settings.Global.getString(
+          context.getContentResolver(), android.provider.Settings.Global.DEVICE_NAME);
+    return name == null || name.isEmpty() ? Build.MODEL : name;
+  }
+
+  /** Two linked Game Boys: each player sees and hears only their own. */
+  private void dualScreen(int player) {
+    setOption("tgbdual_gblink_enable", "enabled");
+    setOption("tgbdual_single_screen_mp", player == 1 ? "player 1 only" : "player 2 only");
+    setOption("tgbdual_audio_output", player == 1 ? "Game Boy #1" : "Game Boy #2");
+  }
+
+  /** Guest: the host's BIOS files, served from memory, and its core options. */
+  private void applyHostSetup() throws IOException {
+    NetGame.Setup setup = NetGame.setup;
+    if (setup == null) return;
+    for (java.util.Map.Entry<String, android.os.ParcelFileDescriptor> bios : setup.bios.entrySet()) {
+      File target = new File(work, bios.getKey());
+      target.getParentFile().mkdirs();
+      target.delete();
+      int fd = nativeMapFile(target.getPath(), bios.getValue().getFd());
+      if (fd >= 0)
+        try {
+          android.system.Os.symlink("/proc/self/fd/" + fd, target.getPath());
+        } catch (android.system.ErrnoException ignored) {
+        }
+    }
+    for (java.util.Map.Entry<String, String> option : setup.options.entrySet())
+      setOption(option.getKey(), option.getValue());
+  }
+
+  /** The BIOS files in the core's system folder, as prepareBios placed them. */
+  private java.util.List<File> biosFiles() {
+    java.util.List<File> files = new ArrayList<>();
+    if (info != null)
+      for (String[] entry : info.bios) {
+        File file = new File(work, entry[1]);
+        if (file.isFile() && file.length() > 0) files.add(file);
+      }
+    for (String name : new String[] {"gb_bios.bin", "gbc_bios.bin", "gba_bios.bin", "scph5501.bin"}) {
+      File file = new File(work, name);
+      if (file.isFile() && file.length() > 0 && !files.contains(file)) files.add(file);
+    }
+    return files;
+  }
+
+  /** Core options and BIOS files for the guest, so both run exactly the same machine. */
+  private byte[] setupPayload() throws IOException {
+    java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+    java.io.DataOutputStream out = new java.io.DataOutputStream(bytes);
+    out.writeInt(coreOptions.size());
+    for (java.util.Map.Entry<String, String> option : coreOptions.entrySet()) {
+      out.writeUTF(option.getKey());
+      out.writeUTF(option.getValue());
+    }
+    java.util.List<File> files = biosFiles();
+    out.writeInt(files.size());
+    String root = work.getCanonicalPath() + File.separator;
+    for (File file : files) {
+      String name = file.getCanonicalPath().startsWith(root)
+          ? file.getCanonicalPath().substring(root.length()) : file.getName();
+      byte[] data;
+      try (java.io.InputStream in = new FileInputStream(file)) {
+        data = NetSession.readAll(in);
+      }
+      out.writeUTF(name);
+      out.writeInt(data.length);
+      out.write(data);
+    }
+    return bytes.toByteArray();
+  }
+
+  /** The borrowed game the host sent, served from memory under its own name. */
+  private File linkBorrowed() throws IOException {
+    File content = freshFolder("content");
+    String name = NetGame.borrowedName == null ? "game.rom" : NetGame.borrowedName;
+    File target = new File(content, name);
+    android.os.ParcelFileDescriptor file = NetGame.borrowed;
+    int fd = nativeMapFile(target.getPath(), file.getFd());
+    if (fd < 0) throw new IOException(getString(R.string.could_not_open_rom));
+    try {
+      android.system.Os.symlink("/proc/self/fd/" + fd, target.getPath());
+    } catch (android.system.ErrnoException ignored) {
+    }
+    return target;
+  }
+
+  private void showPlayTogetherMenu() {
+    pauseBack = this::showGameMenu;
+    pauseMenu.replacePage(getString(R.string.play_together),
+        getString(R.string.play_together_detail),
+        labels(R.string.nearby_wifi_direct, R.string.online_with_a_code), -1, (d, w) -> {
+          if (w == 0) startHosting();
+          else startOnlineHosting();
+        });
+  }
+
+  private static final int NEARBY_PERMISSION = 41;
+
+  private void startHosting() {
+    if (checkSelfPermission(WifiDirect.permission())
+        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      requestPermissions(new String[] {WifiDirect.permission()}, NEARBY_PERMISSION);
+      return;
+    }
+    wifi = new WifiDirect(this);
+    if (!wifi.available()) {
+      PocketNotice.show(this, R.string.wifi_direct_unavailable);
+      return;
+    }
+    pauseBack = this::stopHosting;
+    pauseMenu.replacePage(getString(R.string.getting_ready), null, labels(R.string.cancel), -1,
+        (d, w) -> stopHosting());
+    Library.Game game = currentGame();
+    new Thread(() -> {
+      try {
+        netGame = describeGame();
+        server = new java.net.ServerSocket();
+        server.setReuseAddress(true);
+        server.bind(new java.net.InetSocketAddress(WifiDirect.PORT));
+        int port = server.getLocalPort();
+        main.post(() -> wifi.host(playerName(this, library), gameTitle,
+            getIntent().getStringExtra("systemName"), port, ok -> {
+              if (!ok) {
+                stopHosting();
+                PocketNotice.show(this, R.string.wifi_direct_unavailable);
+                return;
+              }
+              showWaitingForPlayer();
+              acceptNext();
+            }));
+      } catch (Exception e) {
+        main.post(() -> {
+          stopHosting();
+          PocketNotice.show(this, R.string.wifi_direct_unavailable);
+        });
+      }
+    }, "EmuGo-host").start();
+  }
+
+  /** What is played, for the guest: blocking (hashes the game and core). */
+  private NetGame describeGame() throws IOException {
+    Library.Game game = currentGame();
+    NetGame description = new NetGame();
+    description.system = system;
+    description.core = getIntent().getStringExtra("core");
+    description.title = gameTitle;
+    description.fileTitle = fileTitle;
+    description.saveStem = saveStem;
+    description.md5 = NetGame.md5(this, game.uri);
+    description.extension = loadedRom == null ? "" : loadedRom.getName();
+    description.size = loadedRom == null ? 0 : loadedRom.length();
+    description.canSend =
+        NetGame.sendable(info == null ? Library.Media.COPY : info.media, loadedRom);
+    try (java.io.InputStream in = new FileInputStream(runningCore)) {
+      description.coreMd5 = NetGame.md5(in);
+    }
+    description.link = NetGame.linkSystem(system, description.core);
+    return description;
+  }
+
+  // ---- Online with a code ----
+  private Online onlineHost;
+  private String onlineCode;
+  private boolean hostingOnline;
+  private LinkTunnel tunnel;
+  private final Runnable codeExpired = () -> {
+    if (hostingOnline && net == null) startOnlineHosting(); // a new code every ten minutes
+  };
+
+  private void startOnlineHosting() {
+    closeServer();
+    hostingOnline = true;
+    pauseBack = this::stopHosting;
+    pauseMenu.replacePage(getString(R.string.getting_ready), null, labels(R.string.cancel), -1,
+        (d, w) -> stopHosting());
+    new Thread(() -> {
+      try {
+        NetGame description = describeGame();
+        main.post(() -> {
+          if (!hostingOnline || pauseMenu == null) return;
+          netGame = description;
+          onlineCode = Online.newCode();
+          String code = onlineCode;
+          onlineHost = Online.host(code, playerName(this, library), () -> {
+            if (code.equals(onlineCode)) showCode();
+          }, (link, guestName) -> {
+            try {
+              NetSession session = NetSession.accept(link);
+              main.post(() -> askToJoin(session));
+            } catch (IOException e) {
+              link.close();
+            }
+          });
+          main.removeCallbacks(codeExpired);
+          main.postDelayed(codeExpired, Online.VALID_MS);
+        });
+      } catch (IOException e) {
+        main.post(() -> {
+          stopHosting();
+          PocketNotice.show(this, R.string.could_not_start_session);
+        });
+      }
+    }, "EmuGo-host").start();
+  }
+
+  private void showCode() {
+    if (pauseMenu == null || onlineCode == null) return;
+    pauseBack = this::stopHosting;
+    CodeView view = new CodeView(this, library, ThemePalette.resolve(this, library).foreground);
+    view.show(onlineCode);
+    pauseMenu.replacePage(getString(R.string.your_code), getString(R.string.your_code_detail),
+        view, labels(R.string.stop_waiting), -1, (d, w) -> stopHosting());
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+    super.onRequestPermissionsResult(code, permissions, results);
+    if (code != NEARBY_PERMISSION || pauseMenu == null) return;
+    if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+      startHosting();
+    else
+      PocketNotice.show(this, R.string.nearby_permission_needed);
+  }
+
+  private void showWaitingForPlayer() {
+    if (pauseMenu == null) return;
+    pauseBack = this::stopHosting;
+    pauseMenu.replacePage(getString(R.string.waiting_for_player),
+        getString(R.string.waiting_for_player_detail), labels(R.string.stop_waiting), -1,
+        (d, w) -> stopHosting());
+  }
+
+  /** Waits for the next player on the server socket; each one is asked about on screen. */
+  private void acceptNext() {
+    java.net.ServerSocket socket = server;
+    if (socket == null) return;
+    new Thread(() -> {
+      try {
+        NetSession session = NetSession.accept(socket.accept());
+        main.post(() -> askToJoin(session));
+      } catch (IOException e) {
+        // Closed by stopHosting, or a stranger: wait for the next one while still hosting.
+        if (server != null && !server.isClosed()) main.post(this::acceptNext);
+      }
+    }, "EmuGo-accept").start();
+  }
+
+  private void askToJoin(NetSession session) {
+    if (pauseMenu == null || net != null) {
+      session.send(NetSession.REFUSE, NetSession.text("busy"));
+      session.closeAfterSending();
+      return;
+    }
+    Sounds.play(Sounds.Sound.PLAYER_JOINED);
+    pauseBack = () -> refuse(session);
+    pauseMenu.replacePage(getString(R.string.x_wants_to_join, session.peerName), null,
+        labels(R.string.let_them_join, R.string.refuse), 0, (d, w) -> {
+          if (w == 0) admit(session);
+          else refuse(session);
+        });
+  }
+
+  private void refuse(NetSession session) {
+    session.send(NetSession.REFUSE, NetSession.text("refused"));
+    session.closeAfterSending();
+    if (hostingOnline) {
+      showCode(); // the code stays valid for someone else
+      return;
+    }
+    showWaitingForPlayer();
+    acceptNext();
+  }
+
+  private void admit(NetSession session) {
+    if (gameBoyLink()) {
+      restartForLink(session);
+      return;
+    }
+    net = session;
+    session.setInputs(CoreActivity::nativeNetRemote);
+    session.start(netListener);
+    new Thread(() -> {
+      try {
+        session.send(NetSession.SETUP, setupPayload());
+        session.send(NetSession.GAME, netGame.encode());
+      } catch (IOException e) {
+        session.close();
+      }
+    }, "EmuGo-setup").start();
+    for (int i = 0; i < 3; i++) main.postDelayed(session::ping, 150L * i);
+    pauseBack = () -> {};
+    pauseMenu.replacePage(getString(R.string.getting_ready),
+        getString(R.string.x_is_getting_ready, session.peerName), labels(R.string.cancel), -1,
+        (d, w) -> leaveSession());
+  }
+
+  private void stopHosting() {
+    hostingOnline = false;
+    closeServer();
+    if (wifi != null && net == null) {
+      wifi.stop();
+      wifi = null;
+    }
+    if (pauseMenu != null) showGameMenu();
+  }
+
+  private void closeServer() {
+    // A code is for one player: once someone is in, or hosting stops, it is gone.
+    Online host = onlineHost;
+    onlineHost = null;
+    onlineCode = null;
+    main.removeCallbacks(codeExpired);
+    if (host != null) host.stop();
+    java.net.ServerSocket socket = server;
+    server = null;
+    if (socket != null)
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+      }
+  }
+
+  /** The host streams its game file to a guest without it, in 1 MB pieces. */
+  private void sendGame(NetSession session) {
+    File file = loadedRom;
+    new Thread(() -> {
+      try (java.io.InputStream in = new FileInputStream(file)) {
+        byte[] buffer = new byte[1 << 20];
+        long sent = 0, total = file.length();
+        int n;
+        while ((n = in.read(buffer)) > 0 && !session.closed()) {
+          session.send(NetSession.GAME_DATA, java.util.Arrays.copyOf(buffer, n));
+          sent += n;
+          int percent = (int) (sent * 100 / Math.max(1, total));
+          main.post(() -> {
+            if (pauseMenu != null && net == session)
+              pauseMenu.replacePage(getString(R.string.sending_game),
+                  getString(R.string.percent_x, percent), labels(R.string.cancel), -1,
+                  (d, w) -> leaveSession());
+          });
+        }
+        session.send(NetSession.GAME_END, new byte[0]);
+      } catch (IOException e) {
+        session.close();
+      }
+    }, "EmuGo-send").start();
+  }
+
+  private File netStateFile() {
+    return new File(work, "net.state");
+  }
+
+  private final NetSession.Listener netListener = new NetSession.Listener() {
+    @Override
+    public void onMessage(int type, byte[] payload) {
+      NetSession session = net;
+      if (session == null) return;
+      try {
+        switch (type) {
+          case NetSession.SEND_CORE:
+            if (!guest) {
+              File core = runningCore;
+              new Thread(() -> {
+                try (java.io.InputStream in = new FileInputStream(core)) {
+                  session.send(NetSession.CORE, NetSession.readAll(in));
+                } catch (IOException e) {
+                  session.close();
+                }
+              }, "EmuGo-send-core").start();
+            }
+            break;
+          case NetSession.SEND_GAME:
+            if (!guest && netGame.canSend) sendGame(session);
+            break;
+          case NetSession.READY:
+            // The game starts afresh for both: the boot plays on both screens, from the host's BIOS.
+            if (!guest && netGame.link) {
+              // Two Game Boys and a cable: this one becomes the cable's server and starts afresh.
+              link = true;
+              new Thread(() -> {
+                linkPort = freeLinkPort();
+                android.util.Log.i("EmuGo-net", "link cable server on port " + linkPort);
+                main.post(() -> {
+                  setOption("gambatte_gb_link_mode", "Network Server");
+                  setOption("gambatte_gb_link_network_port", linkPort);
+                  nativeCommand(RELOAD, null, 0);
+                });
+              }, "EmuGo-port").start();
+            } else if (!guest) {
+              nativeCommand(NET_HOST, netStateFile().getAbsolutePath(), session.inputDelay() | 256);
+            }
+            break;
+          case NetSession.STATE: {
+            if (!guest) break;
+            java.io.DataInputStream in =
+                new java.io.DataInputStream(new java.io.ByteArrayInputStream(payload));
+            int delay = in.readInt();
+            writeInflated(in, netStateFile());
+            nativeCommand(NET_GUEST, netStateFile().getAbsolutePath(), delay);
+            break;
+          }
+          case NetSession.RESYNC: {
+            if (!guest) break;
+            java.io.DataInputStream in =
+                new java.io.DataInputStream(new java.io.ByteArrayInputStream(payload));
+            int frame = in.readInt();
+            writeInflated(in, netStateFile());
+            nativeCommand(NET_RESYNC_LOAD, netStateFile().getAbsolutePath(), frame);
+            break;
+          }
+          case NetSession.CHECK:
+            // The host found the two games out of step: the guest gets the host's state.
+            if (!guest) nativeCommand(NET_RESYNC_SAVE, netStateFile().getAbsolutePath(), 0);
+            break;
+          case NetSession.LINK_OPEN:
+            if (tunnel != null) tunnel.opened();
+            break;
+          case NetSession.LINK_GO:
+            if (guest) {
+              linkPort = NetSession.text(payload);
+              if (session.online) {
+                tunnel = LinkTunnel.guest(session);
+                session.cable = tunnel::received;
+              }
+              connectLinkCable();
+              linkStarted(session);
+              linkGo.countDown();
+            }
+            break;
+          case NetSession.PAUSE:
+            otherPaused = payload.length > 0 && payload[0] == 1;
+            updateNetStatus();
+            break;
+          default:
+            break;
+        }
+      } catch (IOException e) {
+        session.close();
+      }
+    }
+
+    @Override
+    public void onClosed(String reason) {
+      sessionEnded(reason);
+    }
+  };
+
+  private boolean otherPaused, waitingForOther;
+  private final java.util.List<Long> resyncTimes = new ArrayList<>();
+  private android.net.wifi.WifiManager.WifiLock lowLatency;
+
+  /** Wi-Fi power saving adds latency; it is off while a session runs. */
+  private void holdLowLatency(boolean hold) {
+    if (hold && lowLatency == null) {
+      android.net.wifi.WifiManager wifi =
+          getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+      if (wifi == null) return;
+      lowLatency = wifi.createWifiLock(
+          android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "EmuGo netplay");
+      lowLatency.setReferenceCounted(false);
+      lowLatency.acquire();
+    } else if (!hold && lowLatency != null) {
+      lowLatency.release();
+      lowLatency = null;
+    }
+  }
+
+  // The overlay waits a second, so short gaps in the link do not make it flash.
+  private final Runnable showWaiting = () -> {
+    waitingForOther = true;
+    updateNetStatus();
+  };
+
+  private static void writeInflated(java.io.InputStream in, File target) throws IOException {
+    try (java.io.InputStream inflated = new java.util.zip.InflaterInputStream(in);
+         java.io.OutputStream out = new FileOutputStream(target)) {
+      copy(inflated, out);
+    }
+  }
+
+  /** Sends a state file compressed: STATE with the input delay, RESYNC with the frame. */
+  private void sendState(NetSession session, int type, int header) {
+    File file = netStateFile();
+    new Thread(() -> {
+      try {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream out = new java.io.DataOutputStream(bytes);
+        out.writeInt(header);
+        java.util.zip.DeflaterOutputStream deflated = new java.util.zip.DeflaterOutputStream(
+            out, new java.util.zip.Deflater(1));
+        try (java.io.InputStream in = new FileInputStream(file)) {
+          copy(in, deflated);
+        }
+        deflated.finish();
+        session.send(type, bytes.toByteArray());
+      } catch (IOException e) {
+        session.close();
+      }
+    }, "EmuGo-state").start();
+  }
+
+  /** Main thread, from onCommand: the network commands' results. */
+  private void netCommandDone(int kind, int value) {
+    NetSession session = net;
+    if (session == null) return;
+    switch (kind) {
+      case NET_HOST:
+        holdLowLatency(true);
+        if (value == 0) {
+          leaveSession();
+          PocketNotice.show(this, R.string.could_not_start_session);
+          return;
+        }
+        sendState(session, NetSession.STATE, session.inputDelay());
+        closeServer();
+        netPlaying = true;
+        Sounds.play(Sounds.Sound.CONNECTED);
+        raPopup.show(getString(R.string.playing_with_x, session.peerName), null, null);
+        if (pauseMenu != null) closePauseMenu(true);
+        else setPaused(false);
+        break;
+      case NET_GUEST:
+        holdLowLatency(true);
+        if (value == 0) {
+          leaveSession();
+          return;
+        }
+        netPlaying = true;
+        Sounds.play(Sounds.Sound.CONNECTED);
+        raPopup.show(getString(R.string.playing_with_x, session.peerName), null, null);
+        break;
+      case RELOAD:
+        if (value == 0) {
+          leaveSession();
+          PocketNotice.show(this, R.string.could_not_start_session);
+          return;
+        }
+        // The cable's server is listening now; the guest can start and connect. Online, the
+        // cable runs through the session.
+        if (session.online) {
+          tunnel = LinkTunnel.host(session, Integer.parseInt(linkPort));
+          session.cable = tunnel::received;
+        }
+        session.send(NetSession.LINK_GO, NetSession.text(linkPort));
+        closeServer();
+        linkStarted(session);
+        if (pauseMenu != null) closePauseMenu(true);
+        else setPaused(false);
+        break;
+      case NET_RESYNC_SAVE: {
+        // A game that keeps drifting apart cannot be played together; better to end clearly
+        // than to keep jumping the guest back.
+        long now = android.os.SystemClock.uptimeMillis();
+        resyncTimes.add(now);
+        resyncTimes.removeIf(t -> now - t > 30000);
+        if (resyncTimes.size() > 4) {
+          android.util.Log.w("EmuGo-net", "games keep drifting apart, ending the session");
+          resyncTimes.clear();
+          PocketNotice.show(this, R.string.out_of_sync);
+          leaveSession();
+          break;
+        }
+        if (value >= 0) sendState(session, NetSession.RESYNC, value);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private void linkStarted(NetSession session) {
+    holdLowLatency(true);
+    netPlaying = true;
+    Sounds.play(Sounds.Sound.CONNECTED);
+    raPopup.show(getString(R.string.link_cable_with_x, session.peerName), null, null);
+  }
+
+  /** Guest: the link cable connects to the host, the Wi-Fi Direct group owner. */
+  private void connectLinkCable() {
+    // Online the emulator plugs into the tunnel's stand-in server on this device.
+    if (tunnel != null) linkPort = String.valueOf(tunnel.port());
+    byte[] address = tunnel != null ? new byte[] {127, 0, 0, 1} : net.peerAddress().getAddress();
+    String digits = String.format(Locale.ROOT, "%03d%03d%03d%03d", address[0] & 255,
+        address[1] & 255, address[2] & 255, address[3] & 255);
+    setOption("gambatte_gb_link_mode", "Network Client");
+    setOption("gambatte_gb_link_network_port", linkPort);
+    for (int i = 0; i < 12; i++)
+      setOption("gambatte_gb_link_network_server_ip_" + (i + 1), String.valueOf(digits.charAt(i)));
+  }
+
+  /** Called by the core thread with this side's input for a frame. */
+  void onNetInput(int frame, int buttons, int lx, int ly, int rx, int ry) {
+    NetSession session = net;
+    if (session != null) session.sendInput(frame, buttons, lx, ly, rx, ry);
+  }
+
+  /** Called by the core thread with a RAM checksum; the host compares it with the guest's. */
+  void onNetCheck(int frame, int crc) {
+    NetSession session = net;
+    if (session != null && session.sendCheck(frame, crc))
+      nativeCommand(NET_RESYNC_SAVE, netStateFile().getAbsolutePath(), 0);
+  }
+
+  /** Called by the core thread when it starts or stops waiting for the other player. */
+  void onNetWait(boolean waiting) {
+    main.post(() -> {
+      main.removeCallbacks(showWaiting);
+      if (waiting) {
+        main.postDelayed(showWaiting, 700);
+      } else {
+        waitingForOther = false;
+        updateNetStatus();
+      }
+    });
+  }
+
+  private void updateNetStatus() {
+    NetSession session = net;
+    boolean show = session != null && netPlaying && (waitingForOther || otherPaused) && !paused;
+    if (!show) {
+      if (netStatus != null) netStatus.setVisibility(View.GONE);
+      return;
+    }
+    if (netStatus == null) {
+      netStatus = new TextView(this);
+      netStatus.setTextColor(0xffffffff);
+      netStatus.setTextSize(15);
+      netStatus.setBackgroundColor(0xbf000000);
+      int pad = Math.round(12 * getResources().getDisplayMetrics().density);
+      netStatus.setPadding(pad * 2, pad, pad * 2, pad);
+      try {
+        netStatus.setTypeface(Typeface.createFromAsset(getAssets(), "fonts/nunito-bold.ttf"));
+      } catch (Exception ignored) {
+      }
+      addContentView(netStatus, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+    }
+    netStatus.setText(otherPaused ? getString(R.string.x_opened_the_menu, session.peerName)
+                                  : getString(R.string.waiting_for_x, session.peerName));
+    netStatus.setVisibility(View.VISIBLE);
+  }
+
+  private void leaveSession() {
+    NetSession session = net;
+    if (session != null) session.leave();
+    sessionEnded("left");
+  }
+
+  /** The session is over: the host plays on alone, a guest goes back to the library. */
+  private void sessionEnded(String reason) {
+    NetSession session = net;
+    if (session == null) return;
+    net = null;
+    boolean wasPlaying = netPlaying;
+    netPlaying = false;
+    otherPaused = false;
+    waitingForOther = false;
+    updateNetStatus();
+    nativeCommand(NET_STOP, null, 0);
+    closeServer();
+    hostingOnline = false;
+    if (tunnel != null) tunnel.close();
+    tunnel = null;
+    holdLowLatency(false);
+    main.removeCallbacks(showWaiting);
+    // The goodbye needs the link for a moment longer.
+    WifiDirect group = wifi;
+    wifi = null;
+    main.postDelayed(() -> {
+      if (group != null) group.stop();
+      if (guest) NetJoin.endWifi();
+    }, 1500);
+    if (!"left".equals(reason)) {
+      Sounds.play("bye".equals(reason) ? Sounds.Sound.PLAYER_LEFT : Sounds.Sound.DISCONNECTED);
+      raPopup.show(getString("bye".equals(reason) ? R.string.x_left : R.string.connection_lost,
+                       session.peerName),
+          null, null);
+    }
+    if (guest && scratch) {
+      main.postDelayed(() -> {
+        closePauseMenu(false);
+        setPaused(true);
+        nativeStop();
+      }, wasPlaying && !"left".equals(reason) ? 2500 : 0);
+    } else if (pauseMenu != null) {
+      showGameMenu();
+    } else if (paused) {
+      setPaused(false); // a restarted host that was still waiting for the guest plays on alone
+    }
+  }
+
+  /** A Game Boy game hosted with a single-Game-Boy core: the session needs the dual core. */
+  private boolean gameBoyLink() {
+    return ("gb".equals(system) || "gbc".equals(system))
+        && !DUAL_CORE.equals(getIntent().getStringExtra("core"));
+  }
+
+  /**
+   * Restarts this game with two linked Game Boys for the session; the session and the Wi-Fi
+   * Direct group carry over to the new game, which sends the guest its setup.
+   */
+  private void restartForLink(NetSession session) {
+    NetSession.current = session;
+    handedWifi = wifi;
+    wifi = null;
+    closeServer();
+    hostingOnline = false;
+    Intent restart = new Intent(getIntent())
+                         .putExtra("core", DUAL_CORE)
+                         .putExtra("netHost", true);
+    closePauseMenu(false);
+    setPaused(true);
+    nativeFlush();
+    nativeStop();
+    startActivity(restart, ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
+    finish();
+  }
+
+  // ---- Controllers on this device ----
+
+  private void showControllersMenu() {
+    pauseBack = this::showGameMenu;
+    String one = players.assigned(0)
+        ? (players.builtIn(0) ? getString(R.string.built_in_controls) : players.name(0))
+        : getString(R.string.no_controller);
+    String two = players.assigned(1) ? players.name(1) : getString(R.string.press_a_button_to_join);
+    String[] rows = {getString(R.string.player_x, 1) + "  ·  " + one,
+        getString(R.string.player_x, 2) + "  ·  " + two, getString(R.string.swap_players),
+        getString(R.string.remove_player_two)};
+    pauseMenu.replacePage(getString(R.string.controllers), rows, -1, (d, w) -> {
+      if (w == 2) {
+        players.swap();
+        releaseAll();
+      } else if (w == 3) {
+        players.resetPlayerTwo();
+        releaseAll();
+      }
+      showControllersMenu();
+    });
+  }
+
   private String[] labels(int... ids) {
     String[] labels = new String[ids.length];
     for (int index = 0; index < ids.length; index++) labels[index] = getString(ids[index]);
@@ -921,12 +2170,32 @@ public final class CoreActivity extends Activity {
   private void showEmulationMenu() {
     pauseBack = this::showGameMenu;
     pauseMenu.replacePage(getString(R.string.emulation),
-        labels(R.string.display_modes, R.string.automatic_states), -1, (d, w) -> {
+        labels(R.string.borders, R.string.display_modes, R.string.automatic_states), -1,
+        (d, w) -> {
           if (w == 0)
-            showDisplayModesMenu();
+            showBordersMenu();
           if (w == 1)
+            showDisplayModesMenu();
+          if (w == 2)
             showAutoStatesMenu();
         });
+  }
+  private void showBordersMenu() {
+    pauseBack = this::showEmulationMenu;
+    String[] styles = {Borders.NSO, Borders.CONSOLE, Borders.NONE};
+    String current = Borders.style(library);
+    int selected = 0;
+    for (int i = 0; i < styles.length; i++)
+      if (styles[i].equals(current)) selected = i;
+    pauseMenu.replacePage(getString(R.string.borders), borderLabels(this), selected, (d, w) -> {
+      library.put("borders", styles[w]);
+      applyBorders();
+      showEmulationMenu();
+    });
+  }
+  static String[] borderLabels(Context context) {
+    return new String[] {context.getString(R.string.border_nso),
+        context.getString(R.string.border_console), context.getString(R.string.off)};
   }
   /** Default follows Settings > Emulation; On and Off apply to this game only. */
   private void showAutoStatesMenu() {
@@ -1016,20 +2285,55 @@ public final class CoreActivity extends Activity {
         return -1;
     }
   }
-  private void pulse(int id) {
+  private void pulse(int port, int id) {
     if (id < 0)
       return;
-    bits |= 1 << id;
-    nativeButtons(bits | axisBits);
+    keyBits[port] |= 1 << id;
+    sendButtons(port);
     main.postDelayed(() -> {
-      bits &= ~(1 << id);
-      nativeButtons(bits | axisBits);
+      keyBits[port] &= ~(1 << id);
+      sendButtons(port);
     }, 100);
   }
+  private void sendButtons(int port) {
+    nativeButtons(port, keyBits[port] | hatBits[port]);
+  }
+  /**
+   * The player whose input an event is: 0 or 1 on this device, always 0 in network play (the
+   * other player is on the other device), -1 to ignore.
+   */
+  private int portOf(InputDevice device) {
+    // One-player consoles: every controller plays the one player.
+    if (!NetGame.twoControllers(system)) return 0;
+    int port = players.port(device);
+    return net != null && port >= 0 ? 0 : port;
+  }
+  private void releaseAll() {
+    for (int port = 0; port < 2; port++) {
+      keyBits[port] = 0;
+      hatBits[port] = 0;
+      nativeButtons(port, 0);
+    }
+  }
+  private void onPlayerTwo(String name) {
+    if (net != null) return;
+    Sounds.play(Sounds.Sound.PLAYER_JOINED);
+    raPopup.show(getString(R.string.player_two_joined), name, null);
+  }
+  private Rumble rumbleFor(int port) {
+    return port == 0 ? rumble : rumbleTwo;
+  }
   @Override
-  public boolean dispatchKeyEvent(KeyEvent e) {
+  public boolean dispatchKeyEvent(KeyEvent original) {
+    KeyEvent e = Buttons.swap(original);
     int code = e.getKeyCode();
     boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+    if (code == KeyEvent.KEYCODE_BUTTON_L2 || code == KeyEvent.KEYCODE_BUTTON_R2) {
+      if (code == KeyEvent.KEYCODE_BUTTON_L2) zlKey = down;
+      else zrKey = down;
+      if (!rewindOpen) triggersChanged();
+    }
+    if (rewindOpen) return rewindKey(e);
     if (code == firstKey || code == secondKey) {
       if (e.getRepeatCount() > 0)
         return true;
@@ -1042,8 +2346,9 @@ public final class CoreActivity extends Activity {
         main.post(this::menu);
       }
       if (!down) {
-        if (!comboTriggered)
-          pulse(retroButton(code));
+        int port = portOf(e.getDevice());
+        if (!comboTriggered && port >= 0)
+          pulse(port, retroButton(code));
         if (!firstHeld && !secondHeld)
           comboTriggered = false;
       }
@@ -1051,11 +2356,15 @@ public final class CoreActivity extends Activity {
     }
     int id = retroButton(code);
     if (id >= 0) {
+      int port = portOf(e.getDevice());
+      if (port < 0) return true;
+      Rumble motor = rumbleFor(port);
+      if (motor != null) motor.useDevice(e.getDevice());
       if (down)
-        bits |= 1 << id;
+        keyBits[port] |= 1 << id;
       else
-        bits &= ~(1 << id);
-      nativeButtons(bits | axisBits);
+        keyBits[port] &= ~(1 << id);
+      sendButtons(port);
       return true;
     }
     return super.dispatchKeyEvent(e);
@@ -1077,6 +2386,7 @@ public final class CoreActivity extends Activity {
   protected void onPause() {
     super.onPause();
     if (raPopup != null) raPopup.deactivate();
+    if (rewindOpen) finishRewind(REWIND_RESUME, false);
     if (coreRunning && !isFinishing() && !menuShown) {
       // Screen lock or leaving the app: the game waits behind the pause menu.
       setPaused(true);
@@ -1100,6 +2410,10 @@ public final class CoreActivity extends Activity {
         || ((source & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK
             && (source & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD))
       return super.dispatchGenericMotionEvent(event);
+    int port = portOf(event.getDevice());
+    if (port < 0) return true;
+    Rumble motor = rumbleFor(port);
+    if (motor != null) motor.useDevice(event.getDevice());
     float lx = event.getAxisValue(MotionEvent.AXIS_X), ly = event.getAxisValue(MotionEvent.AXIS_Y);
     float rx = event.getAxisValue(MotionEvent.AXIS_Z), ry = event.getAxisValue(MotionEvent.AXIS_RZ);
     float hx = event.getAxisValue(MotionEvent.AXIS_HAT_X);
@@ -1108,7 +2422,18 @@ public final class CoreActivity extends Activity {
         event.getAxisValue(MotionEvent.AXIS_BRAKE));
     float rt = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
         event.getAxisValue(MotionEvent.AXIS_GAS));
-    nativeAxes(axis(lx), axis(ly), axis(rx), axis(ry));
+    if (rewindOpen) {
+      // Left and right on the D-pad or left stick move through the timeline like L and R.
+      float x = hx != 0 ? hx : lx;
+      int direction = x < -0.5f ? 1 : x > 0.5f ? -1 : 0;
+      if (direction != stickDirection) {
+        stickDirection = direction;
+        holdRewind(direction);
+      }
+    } else {
+      stickDirection = 0;
+      nativeAxes(port, axis(lx), axis(ly), axis(rx), axis(ry));
+    }
     int next = 0;
     // D-pads that report as a hat, and the left stick on digital-only systems.
     float dx = hx != 0 ? hx : analogSystem ? 0 : lx;
@@ -1119,18 +2444,34 @@ public final class CoreActivity extends Activity {
     if (dx > 0.5f) next |= 1 << 7;
     if (lt > 0.5f) next |= 1 << 12;
     if (rt > 0.5f) next |= 1 << 13;
-    if (next != axisBits) {
-      axisBits = next;
-      nativeButtons(bits | axisBits);
+    if (zlAxis != lt > 0.5f || zrAxis != rt > 0.5f) {
+      zlAxis = lt > 0.5f;
+      zrAxis = rt > 0.5f;
+      triggersChanged();
+    }
+    if (rewindOpen) return true;
+    if (next != hatBits[port]) {
+      hatBits[port] = next;
+      sendButtons(port);
     }
     return true;
   }
   @Override
   protected void onDestroy() {
+    NetSession session = net;
+    if (session != null) session.leave();
+    net = null;
+    closeServer();
+    if (wifi != null) wifi.stop();
+    if (guest) NetJoin.endWifi();
+    holdLowLatency(false);
     nativeStop();
     main.removeCallbacks(presenceTicker);
     RaBridge.detach(raListener);
     if (raPopup != null) raPopup.release();
+    if (rumble != null) rumble.stop();
+    if (rumbleTwo != null) rumbleTwo.stop();
+    if (frame != null) frame.release();
     if (audio != null) {
       audio.pause();
       audio.flush();
@@ -1141,11 +2482,24 @@ public final class CoreActivity extends Activity {
     nativeClearFiles();
     super.onDestroy();
   }
-  final class FrameView extends View {
+  /**
+   * The game picture. Drawn on its own surface by a render thread with the GPU canvas, so neither
+   * the core thread nor the UI thread waits on the display. No OpenGL context is created.
+   */
+  final class FrameView extends SurfaceView implements SurfaceHolder.Callback {
+    private final Object frameLock = new Object();
+    // Written by the core thread under frameLock: the newest frame, palette and blending applied.
+    private int[] latest = new int[0];
+    private int[] previousFrame = new int[0];
+    private int latestWidth, latestHeight, previousWidth, previousHeight;
+    private boolean fresh, redraw, rendering = true;
+    // Render thread only, except snapshot() which holds drawLock.
+    private final Object drawLock = new Object();
     private Bitmap bitmap;
     private Bitmap screenMask;
-    private int[] previousFrame;
     private int maskWidth, maskHeight, maskScale;
+    private boolean surfaceReady;
+    private final Thread renderer;
     private final Paint paint = new Paint();
     private final String system = getIntent().getStringExtra("system");
     private final boolean gameBoy = "gb".equals(system);
@@ -1154,11 +2508,16 @@ public final class CoreActivity extends Activity {
     private final boolean fourByThree = "psx".equals(system) || "n64".equals(system);
     /** Drawn with square pixels like the GBA instead of the core's 4:3. */
     private final boolean genesis = "genesis".equals(system);
-    private boolean lcdBlend;
-    private boolean filter;
-    private boolean green;
+    private volatile boolean lcdBlend;
+    private volatile boolean filter;
+    private volatile boolean green;
     /** Aspect ratio the core reports; used for systems without a fixed one. */
     volatile float coreAspect;
+    // Borders (render thread and snapshot, under drawLock).
+    private String borderStyle = Borders.NONE;
+    private Bitmap avatar, bezel, nsoFrame;
+    private Rect bezelWindow;
+    private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     // Where the picture was last drawn, for the touch screen.
     private final RectF picture = new RectF();
     private static final int[] DMG_PALETTE = {
@@ -1166,97 +2525,228 @@ public final class CoreActivity extends Activity {
     };
     FrameView() {
       super(CoreActivity.this);
-      setBackgroundColor(0xff000000);
       paint.setFilterBitmap(false);
       paint.setAntiAlias(false);
       paint.setDither(false);
+      getHolder().addCallback(this);
       refreshFilters();
+      renderer = new Thread(this::renderLoop, "EmuGo-render");
+      renderer.start();
+    }
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+      synchronized (drawLock) {
+        surfaceReady = true;
+      }
+      requestRedraw();
+    }
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+      requestRedraw();
+    }
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+      // Waits for a frame being drawn, so nothing draws on a surface that is gone.
+      synchronized (drawLock) {
+        surfaceReady = false;
+      }
+    }
+    void setBorderStyle(String style) {
+      synchronized (drawLock) {
+        borderStyle = style;
+        nsoFrame = null;
+      }
+      requestRedraw();
+    }
+    void setAvatar(Bitmap image) {
+      synchronized (drawLock) {
+        avatar = image;
+        nsoFrame = null;
+      }
+      requestRedraw();
+    }
+    void setBezel(Bitmap image) {
+      Rect window = image == null ? null : Borders.window(image);
+      synchronized (drawLock) {
+        bezel = image;
+        bezelWindow = window;
+      }
+      requestRedraw();
+    }
+    void release() {
+      synchronized (frameLock) {
+        rendering = false;
+        frameLock.notifyAll();
+      }
+    }
+    private void requestRedraw() {
+      synchronized (frameLock) {
+        redraw = true;
+        frameLock.notifyAll();
+      }
+    }
+    private void renderLoop() {
+      while (true) {
+        synchronized (frameLock) {
+          while (rendering && !fresh && !redraw) {
+            try {
+              frameLock.wait();
+            } catch (InterruptedException e) {
+              return;
+            }
+          }
+          if (!rendering) return;
+          if (fresh) {
+            synchronized (drawLock) {
+              if (bitmap == null || bitmap.getWidth() != latestWidth
+                  || bitmap.getHeight() != latestHeight)
+                bitmap = Bitmap.createBitmap(latestWidth, latestHeight, Bitmap.Config.ARGB_8888);
+              bitmap.setPixels(latest, 0, latestWidth, 0, 0, latestWidth, latestHeight);
+            }
+          }
+          fresh = false;
+          redraw = false;
+        }
+        synchronized (drawLock) {
+          if (!surfaceReady || bitmap == null) continue;
+          SurfaceHolder holder = getHolder();
+          Canvas canvas = null;
+          try {
+            canvas = holder.lockHardwareCanvas();
+            if (canvas == null) continue;
+            canvas.drawColor(0xff000000);
+            drawFrame(canvas, canvas.getWidth(), canvas.getHeight(), true);
+          } catch (IllegalArgumentException | IllegalStateException ignored) {
+            // The surface went away between the check and the lock.
+          } finally {
+            if (canvas != null) {
+              try {
+                holder.unlockCanvasAndPost(canvas);
+              } catch (IllegalArgumentException | IllegalStateException ignored) {
+              }
+            }
+          }
+        }
+      }
     }
     /** Exactly what is on screen: scaling, palette, blending and LCD overlays included. */
     Bitmap snapshot() {
-      if (bitmap == null || getWidth() == 0 || getHeight() == 0) return null;
-      Bitmap shot = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
-      Canvas canvas = new Canvas(shot);
-      canvas.drawColor(0xff000000);
-      draw(canvas);
-      return shot;
+      synchronized (drawLock) {
+        if (bitmap == null || getWidth() == 0 || getHeight() == 0) return null;
+        Bitmap shot = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(shot);
+        canvas.drawColor(0xff000000);
+        drawFrame(canvas, getWidth(), getHeight(), false);
+        return shot;
+      }
     }
     /** Touches on the picture become the libretro pointer (the DS touch screen). */
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-      if (picture.isEmpty())
-        return false;
+      RectF area;
+      synchronized (picture) {
+        if (picture.isEmpty())
+          return false;
+        area = new RectF(picture);
+      }
       int action = event.getActionMasked();
       boolean pressed = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE;
-      float x = (event.getX() - picture.left) / picture.width() * 2f - 1f;
-      float y = (event.getY() - picture.top) / picture.height() * 2f - 1f;
+      float x = (event.getX() - area.left) / area.width() * 2f - 1f;
+      float y = (event.getY() - area.top) / area.height() * 2f - 1f;
       boolean inside = x >= -1f && x <= 1f && y >= -1f && y <= 1f;
       nativePointer(Math.round(Math.max(-1f, Math.min(1f, x)) * 0x7fff),
           Math.round(Math.max(-1f, Math.min(1f, y)) * 0x7fff), pressed && inside);
       return true;
     }
-    synchronized void refreshFilters() {
+    void refreshFilters() {
       lcdBlend = gameBoy
           ? library.get("gbLcd", true) : gameBoyColor && library.get("gbcLcd", true);
       filter = gameBoy
           ? library.get("gbDotMatrix", true)
           : gameBoyColor && library.get("gbcScreenFilter", true);
       green = gameBoy && library.get("gbGreen", true);
-      previousFrame = null;
-      postInvalidate();
-    }
-    synchronized void update(int[] p, int w, int h) {
-      int[] unblended = green ? new int[p.length] : p;
-      if (green) {
-        for (int i = 0; i < p.length; i++) {
-          int color = p[i];
-          int luminance = ((color >> 16 & 255) * 54 + (color >> 8 & 255) * 183
-              + (color & 255) * 19) >> 8;
-          unblended[i] = DMG_PALETTE[Math.min(3, luminance >> 6)];
-        }
+      synchronized (frameLock) {
+        previousWidth = previousHeight = 0;
       }
-      int[] output = unblended;
-      if (lcdBlend) {
-        output = unblended.clone();
-        if (previousFrame != null && previousFrame.length == output.length) {
-          for (int i = 0; i < output.length; i++) {
-            int color = unblended[i];
-            int old = previousFrame[i];
-            output[i] = 0xff000000
-                | ((((color >> 16 & 255) + (old >> 16 & 255)) / 2) << 16)
-                | ((((color >> 8 & 255) + (old >> 8 & 255)) / 2) << 8)
-                | ((color & 255) + (old & 255)) / 2;
+      requestRedraw();
+    }
+    /** Core thread: palette and frame blending into reused buffers, then hands the frame over. */
+    void update(int[] p, int w, int h) {
+      int n = w * h;
+      boolean toGreen = green, blend = lcdBlend;
+      synchronized (frameLock) {
+        if (latest.length < n) latest = new int[n];
+        int[] out = latest;
+        if (toGreen) {
+          for (int i = 0; i < n; i++) {
+            int color = p[i];
+            int luminance = ((color >> 16 & 255) * 54 + (color >> 8 & 255) * 183
+                + (color & 255) * 19) >> 8;
+            out[i] = DMG_PALETTE[Math.min(3, luminance >> 6)];
           }
+        } else {
+          System.arraycopy(p, 0, out, 0, n);
         }
-        previousFrame = unblended.clone();
+        if (blend) {
+          if (previousFrame.length < n) previousFrame = new int[n];
+          int[] old = previousFrame;
+          if (previousWidth == w && previousHeight == h) {
+            for (int i = 0; i < n; i++) {
+              int color = out[i];
+              int before = old[i];
+              old[i] = color;
+              out[i] = 0xff000000
+                  | ((((color >> 16 & 255) + (before >> 16 & 255)) / 2) << 16)
+                  | ((((color >> 8 & 255) + (before >> 8 & 255)) / 2) << 8)
+                  | ((color & 255) + (before & 255)) / 2;
+            }
+          } else {
+            System.arraycopy(out, 0, old, 0, n);
+          }
+          previousWidth = w;
+          previousHeight = h;
+        }
+        latestWidth = w;
+        latestHeight = h;
+        fresh = true;
+        frameLock.notifyAll();
       }
-      bitmap = Bitmap.createBitmap(output, w, h, Bitmap.Config.ARGB_8888);
-      postInvalidate();
     }
-    @Override
-    protected synchronized void onDraw(Canvas c) {
-      if (bitmap != null) {
-        if (!gameBoy && !gameBoyColor) {
-          float aspect = superNintendo || fourByThree ? 4f / 3f
-              : coreAspect > 0 && !genesis            ? coreAspect
-                               : bitmap.getWidth() / (float) bitmap.getHeight();
-          float width = Math.min(getWidth(), getHeight() * aspect);
-          float height = width / aspect;
-          int left = Math.round((getWidth() - width) / 2f);
-          int top = Math.round((getHeight() - height) / 2f);
-          c.drawBitmap(bitmap, null,
-              new Rect(left, top, left + Math.round(width), top + Math.round(height)), paint);
-          picture.set(left, top, left + width, top + height);
-          return;
-        }
+    private void drawFrame(Canvas c, int viewWidth, int viewHeight, boolean onScreen) {
+      if (bitmap == null) return;
+      // The area the game is fitted into: the screen, or a console bezel's window.
+      RectF area = new RectF(0, 0, viewWidth, viewHeight);
+      RectF bezelRect = null;
+      if (Borders.CONSOLE.equals(borderStyle) && bezel != null) {
+        float scale = Math.min(viewWidth / (float) bezel.getWidth(),
+            viewHeight / (float) bezel.getHeight());
+        float w = bezel.getWidth() * scale, h = bezel.getHeight() * scale;
+        float left = (viewWidth - w) / 2f, top = (viewHeight - h) / 2f;
+        bezelRect = new RectF(left, top, left + w, top + h);
+        area.set(left + bezelWindow.left * scale, top + bezelWindow.top * scale,
+            left + bezelWindow.right * scale, top + bezelWindow.bottom * scale);
+      }
+      RectF drawn = new RectF();
+      if (!gameBoy && !gameBoyColor) {
+        float aspect = superNintendo || fourByThree ? 4f / 3f
+            : coreAspect > 0 && !genesis            ? coreAspect
+                             : bitmap.getWidth() / (float) bitmap.getHeight();
+        float width = Math.min(area.width(), area.height() * aspect);
+        float height = width / aspect;
+        int left = Math.round(area.left + (area.width() - width) / 2f);
+        int top = Math.round(area.top + (area.height() - height) / 2f);
+        c.drawBitmap(bitmap, null,
+            new Rect(left, top, left + Math.round(width), top + Math.round(height)), paint);
+        drawn.set(left, top, left + width, top + height);
+      } else {
         float fit = Math.min(
-            getWidth() / (float) bitmap.getWidth(), getHeight() / (float) bitmap.getHeight());
+            area.width() / bitmap.getWidth(), area.height() / bitmap.getHeight());
         float scale = fit >= 1f ? Math.max(1, (int) Math.floor(fit)) : fit;
         float w = bitmap.getWidth() * scale, h = bitmap.getHeight() * scale;
-        float left = (getWidth() - w) / 2f;
-        float top = (getHeight() - h) / 2f;
+        float left = area.left + (area.width() - w) / 2f;
+        float top = area.top + (area.height() - h) / 2f;
         c.drawBitmap(bitmap, null, new RectF(left, top, left + w, top + h), paint);
-        picture.set(left, top, left + w, top + h);
+        drawn.set(left, top, left + w, top + h);
         if (filter && scale >= 2f) {
           int integerScale = (int) scale;
           ensureScreenMask(bitmap.getWidth(), bitmap.getHeight(), integerScale);
@@ -1264,7 +2754,23 @@ public final class CoreActivity extends Activity {
             c.drawBitmap(screenMask, left, top, paint);
         }
       }
+      if (bezelRect != null) {
+        c.drawBitmap(bezel, null, bezelRect, smooth);
+      } else if (Borders.NSO.equals(borderStyle) && Borders.leavesSpace(drawn, viewWidth)) {
+        // Built once per layout and drawn over the game: only its rounded window is clear.
+        if (nsoFrame == null || nsoFrame.getWidth() != viewWidth
+            || nsoFrame.getHeight() != viewHeight || !drawn.equals(nsoWindow)) {
+          nsoFrame = Borders.nso(viewWidth, viewHeight, drawn, avatar);
+          nsoWindow.set(drawn);
+        }
+        c.drawBitmap(nsoFrame, 0, 0, null);
+      }
+      if (onScreen)
+        synchronized (picture) {
+          picture.set(drawn);
+        }
     }
+    private final RectF nsoWindow = new RectF();
     private void ensureScreenMask(int sourceWidth, int sourceHeight, int scale) {
       if (screenMask != null && maskWidth == sourceWidth && maskHeight == sourceHeight
           && maskScale == scale) return;

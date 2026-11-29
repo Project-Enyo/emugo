@@ -4,6 +4,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -18,20 +20,150 @@
 #include "ra.h"
 #include "vfs.h"
 
+#include <zlib.h>
+
 static JavaVM* vm = nullptr;
 static jobject activity = nullptr;
 static jmethodID frameMethod = nullptr, audioMethod = nullptr, audioFormatMethod = nullptr,
-                 savedMethod = nullptr, geometryMethod = nullptr, stateMethod = nullptr;
+                 savedMethod = nullptr, geometryMethod = nullptr, stateMethod = nullptr,
+                 rumbleMethod = nullptr;
+// Reused for every frame and every audio batch, so the core thread allocates nothing per frame.
+static jintArray frameArray = nullptr;
+static jsize frameCapacity = 0;
+static jshortArray audioArray = nullptr;
+static jsize audioCapacity = 0;
+static std::vector<int16_t> pendingAudio;
+// Rumble motors of port 0 as the core last set them: 0 strong, 1 weak, 0..0xffff.
+static std::atomic<uint16_t> rumble[4];  // port * 2 + effect
+static std::atomic<bool> rumbleChanged{false};
+static jmethodID commandMethod = nullptr;
+
+// Requests from the UI that touch the game state run on the core thread, between frames, even
+// while the game is paused. Each one reports back through onCommand(kind, value).
+enum Command {
+  SAVE_SLOT = 1,      // path: write a state there; value 1 on success
+  LOAD_SLOT = 2,      // path: load the state there, keeping the current one for undo
+  UNDO_LOAD = 3,      // go back to the state before the last LOAD_SLOT
+  REWIND_OPEN = 4,    // value: number of rewind steps available
+  REWIND_SEEK = 5,    // index: 0 is the moment the timeline opened, n the n-th step back
+  REWIND_RESUME = 6,  // continue from the step shown, forgetting the newer ones
+  REWIND_CANCEL = 7,  // continue from the moment the timeline opened
+  NET_HOST = 8,       // path: write the state the guest starts from; index: input delay, plus
+                      // 256 to start the game afresh first (both players boot together)
+  NET_GUEST = 9,      // path: load the host's state; index: input delay
+  NET_STOP = 10,      // back to playing alone
+  NET_RESYNC_SAVE = 11,  // host, after a mismatch: path gets the state; value: its frame
+  NET_RESYNC_LOAD = 12,  // guest: path has the host's state for frame index
+  RELOAD = 13,        // load the game again, as from the library, with the options set now
+};
+struct Request {
+  int kind;
+  std::string path;
+  int index;
+};
+static std::mutex requestLock;
+static std::deque<Request> requests;
+static std::vector<char> undoState;
+
+// Rewind: compressed states taken every few frames, at most 30 seconds and 64 MB of them. The
+// core thread only copies the state; a worker compresses it, so heavy cores do not stutter.
+struct Snapshot {
+  std::vector<uint8_t> data;
+  size_t size;
+};
+static std::atomic<bool> rewindEnabled{true};
+static std::mutex rewindLock;
+static std::condition_variable rewindWake;
+static std::deque<Snapshot> rewindRing;
+static size_t rewindBytes = 0;
+static std::vector<char> rewindPending;  // waiting for the worker, guarded by rewindLock
+static bool rewindBusy = false, rewindQuit = false;
+static size_t rewindLimit = 0;  // snapshots kept
+static unsigned rewindInterval = 10;  // frames between snapshots
+static std::vector<char> rewindNow;  // the moment the timeline opened
+static int rewindShown = 0;
+static const size_t rewindBudget = 64u << 20;
+
+static void rewindWorker() {
+  std::vector<char> raw;
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> lock(rewindLock);
+      rewindWake.wait(lock, [] { return rewindQuit || !rewindPending.empty(); });
+      if (rewindQuit) return;
+      raw.swap(rewindPending);
+      rewindPending.clear();
+      rewindBusy = true;
+    }
+    Snapshot snapshot;
+    snapshot.size = raw.size();
+    uLongf length = compressBound(raw.size());
+    snapshot.data.resize(length);
+    bool ok = compress2(snapshot.data.data(), &length, (const Bytef*)raw.data(), raw.size(), 1) ==
+              Z_OK;
+    snapshot.data.resize(length);
+    snapshot.data.shrink_to_fit();
+    std::lock_guard<std::mutex> lock(rewindLock);
+    if (ok) {
+      rewindBytes += snapshot.data.size();
+      rewindRing.push_back(std::move(snapshot));
+      while (!rewindRing.empty() &&
+             (rewindRing.size() > rewindLimit || rewindBytes > rewindBudget)) {
+        rewindBytes -= rewindRing.front().data.size();
+        rewindRing.pop_front();
+      }
+    }
+    rewindBusy = false;
+    rewindWake.notify_all();
+  }
+}
+static void waitRewindIdle() {
+  std::unique_lock<std::mutex> lock(rewindLock);
+  rewindWake.wait(lock, [] { return !rewindBusy && rewindPending.empty(); });
+}
+static void clearRewind() {
+  std::lock_guard<std::mutex> lock(rewindLock);
+  rewindRing.clear();
+  rewindBytes = 0;
+  rewindPending.clear();
+}
 static std::atomic<bool> running{false};
 static std::atomic<bool> paused{false};
 static std::atomic<bool> saveStatesEnabled{false};
 static std::atomic<bool> flushRequested{false};
 static std::atomic<bool> stateRequested{false};
-static std::atomic<unsigned> buttons{0};
-static std::atomic<int16_t> axes[4];
+// Live input per player, written by the UI thread.
+static std::atomic<unsigned> buttons[2];
+static std::atomic<int16_t> axes[2][4];
 // Touch screen as the libretro pointer (DS): -0x7fff..0x7fff across the picture.
 static std::atomic<int16_t> pointerX{0}, pointerY{0};
 static std::atomic<bool> pointerDown{false};
+
+// What the core sees during a frame: copied from the live input before each frame, or in network
+// play taken from the inputs both devices agreed on for that frame.
+struct Input {
+  uint16_t buttons = 0;
+  int16_t axes[4] = {0, 0, 0, 0};
+};
+static Input frameInput[2];
+static Input liveInput(int port) {
+  Input in;
+  in.buttons = (uint16_t)(buttons[port].load() & 0xffff);
+  for (int i = 0; i < 4; i++) in.axes[i] = axes[port][i].load();
+  return in;
+}
+
+// Network play: delay-based lockstep for two players. Each device sends its input for the frame
+// `delay` frames ahead and runs a frame only once it has the other player's input for it, so
+// both run exactly the same frames. Java carries the messages (NetSession).
+static std::mutex netLock;
+static std::condition_variable netWake;
+static bool netActive = false;  // core thread
+static int netLocalPort = 0;
+static unsigned netDelay = 2;
+static uint32_t netFrame = 0;
+static std::map<uint32_t, Input> netLocal, netRemote;  // remote guarded by netLock
+static jmethodID netInputMethod = nullptr, netWaitMethod = nullptr, netCheckMethod = nullptr;
 // workDir holds EmuGo!'s own battery and state files and is the core's system folder; saveDir
 // is where the core writes save files of its own.
 static std::string workDir, systemDir, saveDir;
@@ -64,6 +196,12 @@ static void notifyGeometry(const retro_game_geometry& geometry) {
   if (!env) return;
   env->CallVoidMethod(activity, geometryMethod, (jfloat)aspect);
   if (env->ExceptionCheck()) env->ExceptionClear();
+}
+static bool RETRO_CALLCONV setRumble(unsigned port, enum retro_rumble_effect effect,
+                                     uint16_t strength) {
+  if (port > 1 || effect > RETRO_RUMBLE_WEAK) return false;
+  if (rumble[port * 2 + effect].exchange(strength) != strength) rumbleChanged = true;
+  return true;
 }
 static bool environment(unsigned command, void* data) {
   switch (command) {
@@ -126,6 +264,9 @@ static bool environment(unsigned command, void* data) {
       *static_cast<uint64_t*>(data) =
           (1 << RETRO_DEVICE_JOYPAD) | (1 << RETRO_DEVICE_ANALOG) | (1 << RETRO_DEVICE_POINTER);
       return true;
+    case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE:
+      static_cast<retro_rumble_interface*>(data)->set_rumble_state = setRumble;
+      return true;
     case RETRO_ENVIRONMENT_SET_MEMORY_MAPS: {
       auto* map = static_cast<const retro_memory_map*>(data);
       memoryDescriptors.clear();
@@ -144,50 +285,98 @@ static void video(const void* data, unsigned width, unsigned height, size_t pitc
   JNIEnv* env = nullptr;
   vm->GetEnv((void**)&env, JNI_VERSION_1_6);
   if (!env) return;
-  std::vector<jint> argb(width * height);
-  for (unsigned y = 0; y < height; y++)
-    for (unsigned x = 0; x < width; x++) {
-      unsigned p = 0;
-      if (pixelFormat == RETRO_PIXEL_FORMAT_XRGB8888) {
-        p = ((const uint32_t*)((const uint8_t*)data + y * pitch))[x] | 0xff000000;
-      } else {
-        uint16_t raw = ((const uint16_t*)((const uint8_t*)data + y * pitch))[x];
-        if (pixelFormat == RETRO_PIXEL_FORMAT_RGB565)
-          p = 0xff000000 | ((raw & 0xf800) << 8) | ((raw & 0x07e0) << 5) | ((raw & 0x001f) << 3);
-        else
-          p = 0xff000000 | ((raw & 0x7c00) << 9) | ((raw & 0x03e0) << 6) | ((raw & 0x001f) << 3);
-      }
-      argb[y * width + x] = p;
+  jsize count = (jsize)(width * height);
+  if (count <= 0) return;
+  if (count > frameCapacity) {
+    if (frameArray) env->DeleteGlobalRef(frameArray);
+    jintArray local = env->NewIntArray(count);
+    if (!local) {
+      env->ExceptionClear();
+      frameArray = nullptr;
+      frameCapacity = 0;
+      return;
     }
-  jintArray pixels = env->NewIntArray(argb.size());
-  env->SetIntArrayRegion(pixels, 0, argb.size(), argb.data());
-  env->CallVoidMethod(activity, frameMethod, pixels, (jint)width, (jint)height);
-  env->DeleteLocalRef(pixels);
+    frameArray = (jintArray)env->NewGlobalRef(local);
+    env->DeleteLocalRef(local);
+    frameCapacity = count;
+  }
+  auto* argb = (uint32_t*)env->GetPrimitiveArrayCritical(frameArray, nullptr);
+  if (!argb) return;
+  for (unsigned y = 0; y < height; y++) {
+    const uint8_t* row = (const uint8_t*)data + y * pitch;
+    uint32_t* out = argb + y * width;
+    if (pixelFormat == RETRO_PIXEL_FORMAT_XRGB8888) {
+      const uint32_t* in = (const uint32_t*)row;
+      for (unsigned x = 0; x < width; x++) out[x] = in[x] | 0xff000000;
+    } else if (pixelFormat == RETRO_PIXEL_FORMAT_RGB565) {
+      const uint16_t* in = (const uint16_t*)row;
+      for (unsigned x = 0; x < width; x++) {
+        uint32_t raw = in[x];
+        out[x] = 0xff000000 | ((raw & 0xf800) << 8) | ((raw & 0x07e0) << 5) | ((raw & 0x001f) << 3);
+      }
+    } else {
+      const uint16_t* in = (const uint16_t*)row;
+      for (unsigned x = 0; x < width; x++) {
+        uint32_t raw = in[x];
+        out[x] = 0xff000000 | ((raw & 0x7c00) << 9) | ((raw & 0x03e0) << 6) | ((raw & 0x001f) << 3);
+      }
+    }
+  }
+  env->ReleasePrimitiveArrayCritical(frameArray, argb, 0);
+  env->CallVoidMethod(activity, frameMethod, frameArray, (jint)width, (jint)height);
   if (env->ExceptionCheck()) env->ExceptionClear();
 }
+// Cores hand audio over in pieces during a frame; it goes to Java once per frame.
 static void audioSample(int16_t left, int16_t right) {
-  int16_t pair[] = {left, right};
-  JNIEnv* env = nullptr;
-  vm->GetEnv((void**)&env, JNI_VERSION_1_6);
-  if (!env || !activity) return;
-  jshortArray a = env->NewShortArray(2);
-  env->SetShortArrayRegion(a, 0, 2, pair);
-  env->CallVoidMethod(activity, audioMethod, a);
-  env->DeleteLocalRef(a);
+  pendingAudio.push_back(left);
+  pendingAudio.push_back(right);
 }
 static size_t audioBatch(const int16_t* data, size_t frames) {
-  JNIEnv* env = nullptr;
-  vm->GetEnv((void**)&env, JNI_VERSION_1_6);
-  if (!env || !activity) return frames;
-  jshortArray a = env->NewShortArray(frames * 2);
-  env->SetShortArrayRegion(a, 0, frames * 2, data);
-  env->CallVoidMethod(activity, audioMethod, a);
-  env->DeleteLocalRef(a);
+  pendingAudio.insert(pendingAudio.end(), data, data + frames * 2);
   return frames;
+}
+/**
+ * Sends this frame's audio to Java, which waits until the AudioTrack has room for it. That wait
+ * paces emulation by the audio clock. Returns false when there was no audio to pace by.
+ */
+static bool flushAudio(JNIEnv* env) {
+  if (pendingAudio.empty() || !activity) return false;
+  jsize count = (jsize)pendingAudio.size();
+  if (count > audioCapacity) {
+    if (audioArray) env->DeleteGlobalRef(audioArray);
+    jshortArray local = env->NewShortArray(count * 2);
+    if (!local) {
+      env->ExceptionClear();
+      audioArray = nullptr;
+      audioCapacity = 0;
+      pendingAudio.clear();
+      return false;
+    }
+    audioArray = (jshortArray)env->NewGlobalRef(local);
+    env->DeleteLocalRef(local);
+    audioCapacity = count * 2;
+  }
+  env->SetShortArrayRegion(audioArray, 0, count, pendingAudio.data());
+  pendingAudio.clear();
+  jboolean paced = env->CallBooleanMethod(activity, audioMethod, audioArray, (jint)count);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return false;
+  }
+  return paced;
+}
+static void flushRumble(JNIEnv* env) {
+  if (!rumbleChanged.exchange(false) || !activity || !rumbleMethod) return;
+  for (int port = 0; port < 2; port++) {
+    env->CallVoidMethod(activity, rumbleMethod, (jint)port, (jint)rumble[port * 2].load(),
+                        (jint)rumble[port * 2 + 1].load());
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
 }
 static void inputPoll() {}
 static int16_t inputState(unsigned port, unsigned device, unsigned index, unsigned id) {
-  if (port) return 0;
+  if (port > 1) return 0;
+  if (port == 1 && device == RETRO_DEVICE_POINTER) return 0;
   if (device == RETRO_DEVICE_POINTER) {
     if (index) return 0;
     switch (id) {
@@ -205,12 +394,12 @@ static int16_t inputState(unsigned port, unsigned device, unsigned index, unsign
   }
   if (device == RETRO_DEVICE_ANALOG) {
     if (index > RETRO_DEVICE_INDEX_ANALOG_RIGHT || id > RETRO_DEVICE_ID_ANALOG_Y) return 0;
-    return axes[index * 2 + id].load();
+    return frameInput[port].axes[index * 2 + id];
   }
   if (device != RETRO_DEVICE_JOYPAD) return 0;
-  if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)(buttons.load() & 0xffff);
+  if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)frameInput[port].buttons;
   if (id > 15) return 0;
-  return (buttons.load() & (1u << id)) ? 1 : 0;
+  return (frameInput[port].buttons & (1u << id)) ? 1 : 0;
 }
 // Battery saves (save RAM) and the cartridge clock (RTC) live in core memory. They are written to
 // the work folder whenever they change, so a killed process or a crash loses at most a few
@@ -276,14 +465,58 @@ static bool writeState(const std::string& path, size_t (*serializeSize)(),
   }
   return std::rename(temp.c_str(), path.c_str()) == 0;
 }
+// Through the VFS: games served from a descriptor (a borrowed game in memory) cannot be opened
+// again by path, since SELinux denies reopening memfds through /proc/self/fd.
+static bool readContent(const std::string& path, std::vector<char>& out) {
+  retro_vfs_file_handle* file = vfs::open(path.c_str(), RETRO_VFS_FILE_ACCESS_READ, 0);
+  if (!file) return false;
+  int64_t size = vfs::seek(file, 0, RETRO_VFS_SEEK_POSITION_END);
+  if (size < 0) size = vfs::tell(file);
+  vfs::seek(file, 0, RETRO_VFS_SEEK_POSITION_START);
+  bool ok = size > 0;
+  if (ok) {
+    out.resize((size_t)size);
+    int64_t done = 0;
+    while (done < size) {
+      int64_t got = vfs::read(file, out.data() + done, (uint64_t)(size - done));
+      if (got <= 0) break;
+      done += got;
+    }
+    ok = done == size;
+    if (!ok) out.clear();
+  }
+  vfs::close(file);
+  return ok;
+}
+static bool readFile(const std::string& path, std::vector<char>& out) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return false;
+  out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  return !out.empty();
+}
+static bool captureState(std::vector<char>& out, size_t (*serializeSize)(),
+                         bool (*serialize)(void*, size_t)) {
+  if (!serializeSize || !serialize) return false;
+  size_t size = serializeSize();
+  if (!size) return false;
+  out.resize(size);
+  return serialize(out.data(), size);
+}
+static bool inflateSnapshot(const Snapshot& snapshot, std::vector<char>& out) {
+  out.resize(snapshot.size);
+  uLongf length = snapshot.size;
+  return uncompress((Bytef*)out.data(), &length, snapshot.data.data(), snapshot.data.size()) ==
+             Z_OK &&
+         length == snapshot.size;
+}
 template <typename T>
 static T symbol(const char* name) {
   return reinterpret_cast<T>(dlsym(handle, name));
 }
-extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeButtons(JNIEnv*,
-                                                                                     jclass,
-                                                                                     jint value) {
-  buttons.store((unsigned)value);
+extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeButtons(
+    JNIEnv*, jclass, jint port, jint value) {
+  if (port < 0 || port > 1) return;
+  buttons[port].store((unsigned)value);
 }
 extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeSetVariable(
     JNIEnv* env, jclass, jstring key, jstring value) {
@@ -297,11 +530,27 @@ extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeSet
   env->ReleaseStringUTFChars(value, v);
 }
 extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeAxes(
-    JNIEnv*, jclass, jint lx, jint ly, jint rx, jint ry) {
-  axes[0] = (int16_t)lx;
-  axes[1] = (int16_t)ly;
-  axes[2] = (int16_t)rx;
-  axes[3] = (int16_t)ry;
+    JNIEnv*, jclass, jint port, jint lx, jint ly, jint rx, jint ry) {
+  if (port < 0 || port > 1) return;
+  axes[port][0] = (int16_t)lx;
+  axes[port][1] = (int16_t)ly;
+  axes[port][2] = (int16_t)rx;
+  axes[port][3] = (int16_t)ry;
+}
+/** The other player's input for a frame, from the network. */
+extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeNetRemote(
+    JNIEnv*, jclass, jint frame, jint pressed, jint lx, jint ly, jint rx, jint ry) {
+  Input in;
+  in.buttons = (uint16_t)pressed;
+  in.axes[0] = (int16_t)lx;
+  in.axes[1] = (int16_t)ly;
+  in.axes[2] = (int16_t)rx;
+  in.axes[3] = (int16_t)ry;
+  {
+    std::lock_guard<std::mutex> lock(netLock);
+    netRemote.emplace((uint32_t)frame, in);  // the first copy wins
+  }
+  netWake.notify_all();
 }
 extern "C" JNIEXPORT jint JNICALL Java_org_emugo_frontend_CoreActivity_nativeMapFile(JNIEnv* env,
                                                                                      jclass,
@@ -329,6 +578,25 @@ extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeFlu
 extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeSaveState(JNIEnv*,
                                                                                         jclass) {
   stateRequested = true;
+}
+extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeCommand(
+    JNIEnv* env, jclass, jint kind, jstring path, jint index) {
+  Request request{kind, "", index};
+  if (path) {
+    const char* p = env->GetStringUTFChars(path, nullptr);
+    request.path = p;
+    env->ReleaseStringUTFChars(path, p);
+  }
+  std::lock_guard<std::mutex> lock(requestLock);
+  if (kind == REWIND_SEEK)  // only the newest position matters while scrubbing
+    for (auto it = requests.begin(); it != requests.end();)
+      it = it->kind == REWIND_SEEK ? requests.erase(it) : it + 1;
+  requests.push_back(request);
+}
+extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeRewind(JNIEnv*, jclass,
+                                                                                    jboolean value) {
+  rewindEnabled = value;
+  if (!value) clearRewind();
 }
 extern "C" JNIEXPORT void JNICALL Java_org_emugo_frontend_CoreActivity_nativeStop(JNIEnv*, jclass) {
   running = false;
@@ -364,7 +632,23 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
   activity = env->NewGlobalRef(owner);
   jclass cls = env->GetObjectClass(owner);
   frameMethod = env->GetMethodID(cls, "onFrame", "([III)V");
-  audioMethod = env->GetMethodID(cls, "onAudio", "([S)V");
+  audioMethod = env->GetMethodID(cls, "onAudio", "([SI)Z");
+  rumbleMethod = env->GetMethodID(cls, "onRumble", "(III)V");
+  netInputMethod = env->GetMethodID(cls, "onNetInput", "(IIIIII)V");
+  netWaitMethod = env->GetMethodID(cls, "onNetWait", "(Z)V");
+  netCheckMethod = env->GetMethodID(cls, "onNetCheck", "(II)V");
+  netActive = false;
+  netLocal.clear();
+  commandMethod = env->GetMethodID(cls, "onCommand", "(II)V");
+  // Requests and the other player's input may already be waiting (a network guest gets the
+  // host's state while it still loads); both are cleared when a game ends, not here.
+  undoState.clear();
+  rewindNow.clear();
+  clearRewind();
+  pendingAudio.clear();
+  pendingAudio.reserve(8192);
+  for (auto& motor : rumble) motor = 0;
+  rumbleChanged = false;
   audioFormatMethod = env->GetMethodID(cls, "onAudioFormat", "(I)V");
   savedMethod = env->GetMethodID(cls, "onSaveWritten", "()V");
   geometryMethod = env->GetMethodID(cls, "onGeometry", "(F)V");
@@ -412,10 +696,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
     retro_system_info sys{};
     if (systemInfo) systemInfo(&sys);
     std::vector<char> content;
-    if (!sys.need_fullpath) {
-      std::ifstream file(rom, std::ios::binary);
-      content.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    }
+    if (!sys.need_fullpath) readContent(rom, content);
     retro_game_info game{};
     game.path = rom.c_str();
     game.data = content.empty() ? nullptr : content.data();
@@ -448,11 +729,235 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
                      content.size(), memoryData,
                      memorySize, memoryDescriptors.empty() ? nullptr : &memoryMap);
       running = true;
+      size_t stateSize = serializeSize && serialize && unserialize ? serializeSize() : 0;
+      // Small states (8 and 16 bit) every 10 frames; big ones (N64, PSX, DS) less often.
+      rewindInterval = stateSize <= (512u << 10) ? 10 : stateSize <= (4u << 20) ? 20 : 60;
+      rewindLimit = (size_t)(30.0 * targetFps.load() / rewindInterval) + 1;
+      {
+        std::lock_guard<std::mutex> lock(rewindLock);
+        rewindQuit = false;
+        rewindBusy = false;
+      }
+      std::thread compressor;
+      if (stateSize) compressor = std::thread(rewindWorker);
+      unsigned framesSinceSnapshot = 0;
+      bool inTimeline = false;
+      bool netWaiting = false;
+      auto netWaitStart = std::chrono::steady_clock::now();
+      auto report = [&](int kind, int value) {
+        if (commandMethod) env->CallVoidMethod(activity, commandMethod, (jint)kind, (jint)value);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+      };
+      // Shows a state without moving on from it: one frame is run for the picture, then the
+      // state is loaded again.
+      auto preview = [&](const std::vector<char>& state) {
+        if (!unserialize(state.data(), state.size())) return false;
+        run();
+        pendingAudio.clear();
+        unserialize(state.data(), state.size());
+        return true;
+      };
+      // Powers on afresh, after keeping the progress in the battery save. A full reload, as from
+      // the library: Gambatte's soft reset leaves the boot ROM unable to run again and the game
+      // hangs on a blank screen. Core options set since are read again.
+      auto reloadGame = [&]() {
+        if (flushBattery(sram, memoryData, memorySize)) {
+          flushBattery(rtc, memoryData, memorySize);
+          notifySaved(env);
+        }
+        ra::gameUnloaded();
+        unload();
+        if (!load(&game)) {
+          __android_log_print(ANDROID_LOG_ERROR, "EmuGo-net", "reload failed");
+          running = false;
+          return false;
+        }
+        loadBattery(sram, memoryData, memorySize);
+        loadBattery(rtc, memoryData, memorySize);
+        ra::gameLoaded(rom.c_str(), content.empty() ? nullptr : (const uint8_t*)content.data(),
+                       content.size(), memoryData, memorySize,
+                       memoryDescriptors.empty() ? nullptr : &memoryMap);
+        stateSize = serializeSize ? serializeSize() : 0;
+        clearRewind();
+        __android_log_print(ANDROID_LOG_INFO, "EmuGo-net", "game reloaded");
+        return true;
+      };
+      auto handle = [&](const Request& request) {
+        switch (request.kind) {
+          case SAVE_SLOT:
+            report(SAVE_SLOT, writeState(request.path, serializeSize, serialize) ? 1 : 0);
+            break;
+          case LOAD_SLOT: {
+            std::vector<char> state, before;
+            bool ok = unserialize && readFile(request.path, state) &&
+                      captureState(before, serializeSize, serialize) &&
+                      unserialize(state.data(), state.size());
+            if (ok) {
+              undoState.swap(before);
+              ra::stateLoaded();
+            }
+            report(LOAD_SLOT, ok ? 1 : 0);
+            break;
+          }
+          case UNDO_LOAD: {
+            bool ok = !undoState.empty() && unserialize(undoState.data(), undoState.size());
+            if (ok) {
+              undoState.clear();
+              ra::stateLoaded();
+            }
+            report(UNDO_LOAD, ok ? 1 : 0);
+            break;
+          }
+          case REWIND_OPEN: {
+            int steps = 0;
+            if (stateSize && rewindEnabled && captureState(rewindNow, serializeSize, serialize)) {
+              waitRewindIdle();
+              std::lock_guard<std::mutex> lock(rewindLock);
+              steps = (int)rewindRing.size();
+              inTimeline = true;
+              rewindShown = 0;
+            }
+            // Steps in the low 16 bits, milliseconds per step above them.
+            int msPerStep = (int)(rewindInterval * 1000.0 / targetFps.load());
+            report(REWIND_OPEN, (steps & 0xffff) | (msPerStep << 16));
+            break;
+          }
+          case REWIND_SEEK: {
+            if (!inTimeline) break;
+            int index = request.index;
+            bool ok;
+            if (index <= 0) {
+              index = 0;
+              ok = preview(rewindNow);
+            } else {
+              std::vector<char> state;
+              {
+                std::lock_guard<std::mutex> lock(rewindLock);
+                if (index > (int)rewindRing.size()) index = (int)rewindRing.size();
+                ok = index > 0 && inflateSnapshot(rewindRing[rewindRing.size() - index], state);
+              }
+              ok = ok && preview(state);
+            }
+            if (ok) rewindShown = index;
+            report(REWIND_SEEK, rewindShown);
+            break;
+          }
+          case REWIND_RESUME:
+          case REWIND_CANCEL: {
+            if (!inTimeline) break;
+            if (request.kind == REWIND_CANCEL || rewindShown == 0) {
+              unserialize(rewindNow.data(), rewindNow.size());
+            } else {
+              std::lock_guard<std::mutex> lock(rewindLock);
+              for (int i = 0; i < rewindShown && !rewindRing.empty(); i++) {
+                rewindBytes -= rewindRing.back().data.size();
+                rewindRing.pop_back();
+              }
+              ra::stateLoaded();
+            }
+            inTimeline = false;
+            rewindNow.clear();
+            rewindNow.shrink_to_fit();
+            framesSinceSnapshot = 0;
+            report(request.kind, rewindShown);
+            break;
+          }
+          case NET_HOST:
+          case NET_GUEST: {
+            bool ok;
+            if (request.kind == NET_HOST) {
+              if ((request.index & 256) && !reloadGame()) {
+                report(NET_HOST, 0);
+                break;
+              }
+              ok = writeState(request.path, serializeSize, serialize);
+            } else {
+              std::vector<char> state;
+              ok = unserialize && readFile(request.path, state) &&
+                   unserialize(state.data(), state.size());
+            }
+            if (ok && memoryData && memorySize) {
+              void* ram = memoryData(RETRO_MEMORY_SYSTEM_RAM);
+              size_t length = memorySize(RETRO_MEMORY_SYSTEM_RAM);
+              if (ram && length)
+                __android_log_print(ANDROID_LOG_INFO, "EmuGo-net", "start ram crc %08lx",
+                                    (unsigned long)crc32(0L, (const Bytef*)ram, (uInt)length));
+            }
+            if (ok) {
+              netActive = true;
+              netLocalPort = request.kind == NET_HOST ? 0 : 1;
+              netDelay = (unsigned)std::max(1, std::min(request.index & 255, 12));
+              netFrame = 0;
+              netLocal.clear();
+              netWaiting = false;
+              netWaitStart = std::chrono::steady_clock::now();
+              // Suspend points, undo and rewind belong to playing alone.
+              undoState.clear();
+              clearRewind();
+              if (request.kind == NET_GUEST) ra::stateLoaded();
+            }
+            report(request.kind, ok ? 1 : 0);
+            break;
+          }
+          case RELOAD:
+            report(RELOAD, reloadGame() ? 1 : 0);
+            break;
+          case NET_STOP: {
+            netActive = false;
+            netLocal.clear();
+            {
+              std::lock_guard<std::mutex> lock(netLock);
+              netRemote.clear();
+            }
+            report(NET_STOP, 1);
+            break;
+          }
+          case NET_RESYNC_SAVE:
+            report(NET_RESYNC_SAVE, netActive && writeState(request.path, serializeSize, serialize)
+                                        ? (int)netFrame
+                                        : -1);
+            break;
+          case NET_RESYNC_LOAD: {
+            std::vector<char> state;
+            bool ok = netActive && readFile(request.path, state) &&
+                      unserialize(state.data(), state.size());
+            if (ok) {
+              __android_log_print(ANDROID_LOG_INFO, "EmuGo-net", "resync from frame %u to %d",
+                                  netFrame, request.index);
+              netFrame = (uint32_t)request.index;
+              // The host needs this side's input from the resync frame on; any not sent yet
+              // is sent now with the current input.
+              for (uint32_t f = netFrame; f < netFrame + netDelay; f++)
+                if (!netLocal.count(f)) {
+                  Input in = liveInput(0);
+                  netLocal[f] = in;
+                  if (netInputMethod)
+                    env->CallVoidMethod(activity, netInputMethod, (jint)f, (jint)in.buttons,
+                                        (jint)in.axes[0], (jint)in.axes[1], (jint)in.axes[2],
+                                        (jint)in.axes[3]);
+                }
+              ra::stateLoaded();
+            }
+            report(NET_RESYNC_LOAD, ok ? 1 : 0);
+            break;
+          }
+        }
+      };
       auto next = std::chrono::steady_clock::now();
       auto lastCheck = next;
       flushRequested = false;
       stateRequested = false;
       while (running) {
+        for (;;) {
+          Request request;
+          {
+            std::lock_guard<std::mutex> lock(requestLock);
+            if (requests.empty()) break;
+            request = requests.front();
+            requests.pop_front();
+          }
+          handle(request);
+        }
         auto now = std::chrono::steady_clock::now();
         if (flushRequested.exchange(false) || now - lastCheck > std::chrono::seconds(5)) {
           lastCheck = now;
@@ -471,24 +976,152 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
           next = std::chrono::steady_clock::now();
           continue;
         }
+        if (inTimeline) {  // the game stays where the timeline shows it until resumed
+          std::this_thread::sleep_for(std::chrono::milliseconds(4));
+          next = std::chrono::steady_clock::now();
+          continue;
+        }
+        if (netActive) {
+          // This side's input for a frame `delay` ahead goes out first.
+          uint32_t ahead = netFrame + netDelay;
+          if (!netLocal.count(ahead)) {
+            Input in = liveInput(0);
+            netLocal[ahead] = in;
+            env->CallVoidMethod(activity, netInputMethod, (jint)ahead, (jint)in.buttons,
+                                (jint)in.axes[0], (jint)in.axes[1], (jint)in.axes[2],
+                                (jint)in.axes[3]);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+          }
+          // The first `delay` frames run with no input on either side.
+          Input remote;
+          bool have = netFrame < netDelay;
+          if (!have) {
+            std::unique_lock<std::mutex> lock(netLock);
+            netWake.wait_for(lock, std::chrono::milliseconds(4),
+                             [] { return netRemote.count(netFrame) > 0; });
+            auto found = netRemote.find(netFrame);
+            if (found != netRemote.end()) {
+              remote = found->second;
+              have = true;
+              // Used inputs stay for ten seconds: a resync may jump back to one of those frames.
+              if (netFrame > 600) netRemote.erase(netRemote.begin(), netRemote.lower_bound(netFrame - 600));
+            }
+          }
+          if (!have) {
+            // Waiting for the other player; after a moment the UI says so.
+            if (!netWaiting && std::chrono::steady_clock::now() - netWaitStart >
+                                   std::chrono::milliseconds(300)) {
+              netWaiting = true;
+              env->CallVoidMethod(activity, netWaitMethod, (jboolean) true);
+              if (env->ExceptionCheck()) env->ExceptionClear();
+            }
+            next = std::chrono::steady_clock::now();
+            continue;
+          }
+          if (netWaiting) {
+            netWaiting = false;
+            env->CallVoidMethod(activity, netWaitMethod, (jboolean) false);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+          }
+          netWaitStart = std::chrono::steady_clock::now();
+          auto mine = netLocal.find(netFrame);
+          frameInput[netLocalPort] = mine != netLocal.end() ? mine->second : Input();
+          frameInput[1 - netLocalPort] = remote;
+          if (netFrame > 600) netLocal.erase(netLocal.begin(), netLocal.lower_bound(netFrame - 600));
+        } else {
+          frameInput[0] = liveInput(0);
+          frameInput[1] = liveInput(1);
+        }
         run();
         ra::frame();
         if (ra::takeResetRequest() && reset) reset();
+        flushRumble(env);
+        if (netActive) {
+          // Both sides compare a checksum of system RAM every two seconds to catch a desync.
+          if (netFrame > 0 && netFrame % 120 == 0 && memoryData && memorySize) {
+            void* ram = memoryData(RETRO_MEMORY_SYSTEM_RAM);
+            size_t length = memorySize(RETRO_MEMORY_SYSTEM_RAM);
+            if (ram && length) {
+              uLong crc = crc32(0L, (const Bytef*)ram, (uInt)length);
+              __android_log_print(ANDROID_LOG_INFO, "EmuGo-net", "check frame %u ram %zu crc %08lx",
+                                  netFrame, length, (unsigned long)crc);
+              env->CallVoidMethod(activity, netCheckMethod, (jint)netFrame, (jint)crc);
+              if (env->ExceptionCheck()) env->ExceptionClear();
+            }
+          }
+          netFrame++;
+        }
+        if (stateSize && rewindEnabled && !netActive && ++framesSinceSnapshot >= rewindInterval) {
+          framesSinceSnapshot = 0;
+          std::unique_lock<std::mutex> lock(rewindLock, std::try_to_lock);
+          // A worker still busy with the previous snapshot means this one is skipped.
+          if (lock.owns_lock() && !rewindBusy && rewindPending.empty()) {
+            rewindPending.resize(stateSize);
+            if (serializeSize() == stateSize && serialize(rewindPending.data(), stateSize))
+              rewindWake.notify_all();
+            else
+              rewindPending.clear();
+          }
+        }
+        if (flushAudio(env)) {
+          // The audio clock paced this frame; the timer takes over from here if audio stops.
+          next = std::chrono::steady_clock::now();
+          continue;
+        }
         next += std::chrono::nanoseconds((long long)(1000000000.0 / targetFps.load()));
         std::this_thread::sleep_until(next);
         if (next < std::chrono::steady_clock::now() - std::chrono::milliseconds(100))
           next = std::chrono::steady_clock::now();
       }
+      if (compressor.joinable()) {
+        {
+          std::lock_guard<std::mutex> lock(rewindLock);
+          rewindQuit = true;
+        }
+        rewindWake.notify_all();
+        compressor.join();
+      }
+      clearRewind();
+      undoState.clear();
+      undoState.shrink_to_fit();
+      rewindNow.clear();
+      if (inTimeline) unserialize(rewindNow.data(), rewindNow.size());
       if (saveStatesEnabled) writeState(save, serializeSize, serialize);
       flushBattery(sram, memoryData, memorySize);
       flushBattery(rtc, memoryData, memorySize);
       ra::gameUnloaded();
       unload();
+      if (rumble[0] || rumble[1] || rumble[2] || rumble[3]) {
+        for (auto& motor : rumble) motor = 0;
+        rumbleChanged = true;
+        flushRumble(env);
+      }
     }
     deinit();
   }
   dlclose(handle);
   handle = nullptr;
+  pendingAudio.clear();
+  {
+    std::lock_guard<std::mutex> lock(requestLock);
+    requests.clear();
+  }
+  {
+    std::lock_guard<std::mutex> lock(netLock);
+    netRemote.clear();
+  }
+  netActive = false;
+  {
+    // Options belong to one game: a link cable left set would plug in the next game too.
+    std::lock_guard<std::mutex> lock(variableLock);
+    variables.clear();
+    variableValues.clear();
+  }
+  if (frameArray) env->DeleteGlobalRef(frameArray);
+  if (audioArray) env->DeleteGlobalRef(audioArray);
+  frameArray = nullptr;
+  audioArray = nullptr;
+  frameCapacity = audioCapacity = 0;
   env->DeleteGlobalRef(activity);
   activity = nullptr;
   return env->NewStringUTF(error.c_str());

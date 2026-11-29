@@ -475,6 +475,10 @@ final class Library {
   String get(String key, String fallback) {
     return settings.optString(key, fallback);
   }
+  /** A setting without a Library instance, from the settings already loaded. */
+  static boolean setting(String key, boolean fallback) {
+    return settings.optBoolean(key, fallback);
+  }
   boolean get(String key, boolean fallback) {
     return settings.optBoolean(key, fallback);
   }

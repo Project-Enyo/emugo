@@ -16,6 +16,9 @@ final class RowScrollView extends ScrollView {
     setVerticalFadingEdgeEnabled(false);
     setFillViewport(true);
     setVerticalScrollBarEnabled(false);
+    // A screen without selectable rows (an empty list, a status) focuses the scroll view itself;
+    // Android would paint its grey focus highlight over the whole list.
+    setDefaultFocusHighlightEnabled(false);
   }
 
   private List<View> rows() {

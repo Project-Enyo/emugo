@@ -111,17 +111,10 @@ final class Screenshots {
       }
     };
     frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
-    TextView caption = new TextView(activity);
-    caption.setTextColor(0xffe8e8e8);
-    caption.setTextSize(13);
-    caption.setShadowLayer(6, 0, 0, 0xff000000);
-    try {
-      caption.setTypeface(Typeface.createFromAsset(activity.getAssets(), "fonts/nunito.ttf"));
-    } catch (Exception ignored) {
-    }
-    int pad = (int) (14 * activity.getResources().getDisplayMetrics().density);
-    caption.setPadding(pad, pad, pad, pad);
-    frame.addView(caption, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+    HintBar caption = HintBar.overPicture(activity, library);
+    frame.addView(caption, new FrameLayout.LayoutParams(-1,
+        Math.round(HintBar.HEIGHT * activity.getResources().getDisplayMetrics().density),
+        Gravity.BOTTOM));
     Runnable[] load = new Runnable[1];
     load[0] = () -> {
       if (items.isEmpty()) {
@@ -129,9 +122,12 @@ final class Screenshots {
         return;
       }
       Library.Item item = items.get(index[0]);
-      caption.setText(label(item) + "   " + (index[0] + 1) + "/" + items.size() + "   ·   "
-          + buttonName(library, "X") + " " + activity.getString(R.string.delete) + "   "
-          + buttonName(library, "Y") + " " + activity.getString(R.string.share));
+      caption.clear();
+      caption.text(label(item) + "   " + (index[0] + 1) + "/" + items.size());
+      if (items.size() > 1) caption.hint("L/R", activity.getString(R.string.browse));
+      caption.hint("X", activity.getString(R.string.delete));
+      caption.hint("Y", activity.getString(R.string.share));
+      caption.hint("B", activity.getString(R.string.back));
       new Thread(() -> {
         Bitmap bitmap = null;
         try (InputStream in = activity.getContentResolver().openInputStream(item.uri)) {
@@ -145,7 +141,8 @@ final class Screenshots {
         });
       }, "EmuGo-screenshot-load").start();
     };
-    dialog.setOnKeyListener((d, key, event) -> {
+    dialog.setOnKeyListener((d, printed, event) -> {
+      int key = Buttons.swap(printed);
       if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
       switch (key) {
         case KeyEvent.KEYCODE_DPAD_LEFT:
@@ -203,6 +200,7 @@ final class Screenshots {
             (d, w) -> {
               try {
                 DocumentsContract.deleteDocument(activity.getContentResolver(), item.uri);
+                Sounds.play(Sounds.Sound.DELETE);
                 items.remove(index[0]);
                 index[0] = Math.max(0, Math.min(index[0], items.size() - 1));
                 changed.run();
@@ -213,12 +211,6 @@ final class Screenshots {
             })
         .setNegativeButton(R.string.cancel, null)
         .show();
-  }
-
-  private static String buttonName(Library library, String button) {
-    if (library.get("layout", "Nintendo").equals("PlayStation"))
-      return button.equals("X") ? "\u25a1" : "\u25b3";
-    return button;
   }
 
   private static void share(Activity activity, Library.Item item) {

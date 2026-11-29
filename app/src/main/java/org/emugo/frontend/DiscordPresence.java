@@ -61,6 +61,7 @@ final class DiscordPresence {
   private static native void nativeConnect(String access);
   private static native void nativeDisconnect();
   private static native String nativeUserName();
+  private static native String nativeAvatarUrl();
   private static native void nativeSetPresence(String details, String state, String largeImage,
       String largeText, String smallImage, String smallText, long startMillis);
   private static native void nativeClearPresence();
@@ -130,6 +131,24 @@ final class DiscordPresence {
 
   static String userName() {
     return available && connected() ? nativeUserName() : "";
+  }
+
+  /**
+   * The signed-in user's avatar, or null when not signed in. Remembered, so it is known before the
+   * SDK has reconnected.
+   */
+  static String avatarUrl(android.content.Context context) {
+    if (app == null) app = context.getApplicationContext();
+    if (!signedIn()) return null;
+    // The SDK is driven from the main thread; elsewhere the remembered URL is used.
+    if (available && connected() && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+      String url = nativeAvatarUrl();
+      if (url != null && url.startsWith("https://")) {
+        prefs().edit().putString("avatarUrl", url).apply();
+        return url;
+      }
+    }
+    return prefs().getString("avatarUrl", null);
   }
 
   static void setListener(Listener value) {

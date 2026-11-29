@@ -229,6 +229,12 @@ void gameUnloaded() {
   coreMemorySize = nullptr;
 }
 bool takeResetRequest() { return resetRequested.exchange(false); }
+void stateLoaded() {
+  // Without saved progress, rc_client resets every achievement to waiting, so one that was
+  // half way through its conditions in the abandoned timeline cannot fire by mistake.
+  if (client && rc_client_is_game_loaded(client))
+    rc_client_deserialize_progress_sized(client, nullptr, 0);
+}
 bool hardcore() { return client && rc_client_is_game_loaded(client) && rc_client_get_hardcore_enabled(client); }
 }  // namespace ra
 

@@ -17,5 +17,7 @@ void frame();
 void idle();
 void gameUnloaded();
 bool takeResetRequest();
+// After a save state, suspend point or rewind replaced the game state.
+void stateLoaded();
 bool hardcore();
 }  // namespace ra

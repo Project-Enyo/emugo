@@ -10,7 +10,7 @@
 
 <br>
 
-EmuGo! is a quiet, controller-first launcher: a centered list on black, one white selection pill, no sounds and no animations. Point it at your ROMs folder and it shows the systems you actually have. Older handhelds and consoles run inside the app through its own Libretro host. Newer ones hand off to the standalone emulators you already use.
+EmuGo! is a quiet, controller-first launcher: a centered list on black, one white selection pill, soft clicks instead of music and no animations. Point it at your ROMs folder and it shows the systems you actually have. Older handhelds and consoles run inside the app through its own Libretro host. Newer ones hand off to the standalone emulators you already use.
 
 It runs on Android 10 and newer, on arm64 devices. The interface is available in English and German.
 
@@ -125,6 +125,8 @@ The **Infocenter** shows Wi-Fi and Bluetooth status, volume, brightness, now-pla
 **Screenshots** are taken from the pause menu and collected in an album on the Home screen. From the viewer you can delete or share them.
 
 The Game Boy and Game Boy Color can use a green palette, a dot-matrix or LCD overlay, and frame blending, all under Settings > Emulation > Display modes. Every other system scales to the largest sharp picture that keeps its aspect ratio.
+
+Interface sounds are short tones synthesized by the app itself, plus a recorded camera shutter and trash sound; Settings > System > Sounds turns them off.
 
 Themes include Nord, Dracula, Catppuccin, Tokyo Night and others, plus TechDweeb wallpapers and custom backgrounds.
 

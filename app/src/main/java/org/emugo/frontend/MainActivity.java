@@ -46,6 +46,8 @@ public class MainActivity extends Activity {
     RA_GAME,
     DISCORD,
     SCREENSHOTS,
+    JOIN,
+    CODE,
     APPS
   }
 
@@ -72,7 +74,7 @@ public class MainActivity extends Activity {
   private LinearLayout root, body, top, heading;
   private Wallpaper.Video videoWallpaper;
   private boolean isResumed;
-  private LinearLayout controlHints;
+  private HintBar controlHints;
   private HorizontalScrollView hintBar;
   private RowScrollView scroll;
   private TextView syncthingStatus;
@@ -113,6 +115,14 @@ public class MainActivity extends Activity {
   public void onCreate(Bundle b) {
     super.onCreate(b);
     library = new Library(this);
+    Sounds.init(this);
+    // A tick when the selection moves because of the D-pad or triggers, not when a screen opens.
+    getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(
+        (before, after) -> {
+          if (before != null && after != null
+              && android.os.SystemClock.uptimeMillis() - lastNavigation < 250)
+            Sounds.play(Sounds.Sound.MOVE);
+        });
     // settings.json may carry a different language from another device.
     if (L10n.remember(this, library.get("language", "System")))
       handler.post(this::recreate);
@@ -178,6 +188,7 @@ public class MainActivity extends Activity {
   @Override
   protected void onPause() {
     super.onPause();
+    Sounds.sleep();
     isResumed = false;
     banner.deactivate();
     if (videoWallpaper != null)
@@ -324,54 +335,32 @@ public class MainActivity extends Activity {
     hintBar.setFocusableInTouchMode(false);
     hintBar.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
     root.addView(hintBar, new LinearLayout.LayoutParams(-1, dp(42)));
-    controlHints = new LinearLayout(this);
-    controlHints.setGravity(Gravity.CENTER_VERTICAL);
-    controlHints.setPadding(dp(18), 0, dp(18), 0);
-    hintBar.addView(controlHints);
+    controlHints = new HintBar(this, library, muted);
+    hintBar.addView(controlHints, new ViewGroup.LayoutParams(-2, -1));
     drawControlHints();
     home();
   }
   private void drawControlHints() {
     if (hintBar == null) return;
     hintBar.setVisibility(library.get("controlHints", true) ? View.VISIBLE : View.GONE);
-    controlHints.removeAllViews();
-    String layout = library.get("layout", "Nintendo");
-    controlHint("DPAD", R.string.move);
-    controlHint(layout.equals("PlayStation") ? "PS_CROSS" : "A", R.string.select);
-    controlHint(layout.equals("PlayStation") ? "PS_CIRCLE" : "B", R.string.back);
-    controlHint(layout.equals("PlayStation") ? "R1"
-            : layout.equals("Nintendo")      ? "R"
-                                             : "RB",
-        R.string.infocenter);
-    controlHint(layout.equals("PlayStation") ? "L2/R2"
-            : layout.equals("Nintendo")      ? "ZL/ZR"
-                                             : "LT/RT",
-        R.string.jump);
-    if (screen == Screen.INFOCENTER)
-      controlHint(layout.equals("PlayStation") ? "PS_SQUARE" : "X", R.string.clear);
-    if (screen == Screen.GAMES || screen == Screen.FAVOURITES)
-      controlHint(layout.equals("PlayStation") ? "PS_SQUARE" : "X", R.string.favourite);
-    if (screen == Screen.RA_PROFILE || screen == Screen.RA_GAME) {
-      controlHint(layout.equals("PlayStation") ? "PS_SQUARE" : "X", R.string.reload);
-      controlHint(layout.equals("PlayStation") ? "OPTIONS" : "START", R.string.play);
+    controlHints.clear();
+    if (screen == Screen.CODE) {
+      holdRing = controlHints.holdHint("SELECT", getString(R.string.hold_to_cancel));
+      return;
     }
-  }
-  private void controlHint(String button, int label) {
-    LinearLayout item = new LinearLayout(this);
-    item.setGravity(Gravity.CENTER_VERTICAL);
-    LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(-2, -1);
-    itemParams.rightMargin = dp(18);
-    controlHints.addView(item, itemParams);
-    ControllerGlyph icon = new ControllerGlyph(this, button, muted);
-    LinearLayout.LayoutParams iconParams =
-        new LinearLayout.LayoutParams(dp(button.contains("/") ? 52
-            : button.length() > 4 && !button.startsWith("PS_") ? 42 : 24), dp(24));
-    iconParams.rightMargin = dp(5);
-    item.addView(icon, iconParams);
-    TextView caption = text(label, 11, false);
-    caption.setTextColor(muted);
-    caption.setSingleLine(true);
-    item.addView(caption);
+    controlHints.hint("DPAD", getString(R.string.move));
+    controlHints.hint("A", getString(R.string.select));
+    controlHints.hint("B", getString(R.string.back));
+    controlHints.hint("R", getString(R.string.infocenter));
+    controlHints.hint("ZL/ZR", getString(R.string.jump));
+    if (screen == Screen.INFOCENTER)
+      controlHints.hint("X", getString(R.string.clear));
+    if (screen == Screen.GAMES || screen == Screen.FAVOURITES)
+      controlHints.hint("X", getString(R.string.favourite));
+    if (screen == Screen.RA_PROFILE || screen == Screen.RA_GAME) {
+      controlHints.hint("X", getString(R.string.reload));
+      controlHints.hint("START", getString(R.string.play));
+    }
   }
   private void drawStatus() {
     top.removeAllViews();
@@ -572,6 +561,160 @@ public class MainActivity extends Activity {
     if (row.isFocusable()) autoFocus(row);
     return row;
   }
+  // ---- Join a game (network play over Wi-Fi Direct) ----
+  private NetJoin joining;
+  private void joinGame() {
+    if (!NetJoin.permitted(this)) {
+      // A code needs no permission; finding games nearby does, and asks when chosen.
+      screen = Screen.JOIN;
+      body.removeAllViews();
+      title(R.string.join_game);
+      row(R.string.enter_a_code, R.string.enter_a_code_detail, this::enterCode);
+      row(R.string.find_games_nearby, R.string.find_games_nearby_detail,
+          () -> NetJoin.askPermission(this));
+      return;
+    }
+    if (joining != null) joining.cancel();
+    joining = NetJoin.start(this, library, joinScreen);
+  }
+  private final NetJoin.Screen joinScreen = new NetJoin.Screen() {
+    @Override
+    public void showOffers(java.util.List<WifiDirect.Offer> offers) {
+      View focused = screen == Screen.JOIN ? body.findFocus() : null;
+      int position = focused == null ? 0 : Math.max(0, body.indexOfChild(focused) - 1);
+      screen = Screen.JOIN;
+      body.removeAllViews();
+      title(R.string.join_game);
+      row(R.string.enter_a_code, R.string.enter_a_code_detail, () -> enterCode());
+      message(offers.isEmpty() ? R.string.looking_for_players : R.string.choose_a_game_to_join);
+      for (WifiDirect.Offer offer : offers) {
+        String game = offer.game == null || offer.game.isEmpty() ? ""
+            : offer.game + (offer.system == null || offer.system.isEmpty() ? ""
+                                                                         : " · " + offer.system);
+        row(offer.hostName, game, () -> {
+          if (joining != null) joining.join(offer);
+        });
+      }
+      // The list refreshes as games appear; the selection stays where it was.
+      View keep = body.getChildAt(Math.min(body.getChildCount() - 1, position + 1));
+      if (keep != null && keep.isFocusable()) keep.requestFocus();
+    }
+
+    @Override
+    public void showStatus(String heading, String text) {
+      screen = Screen.JOIN;
+      body.removeAllViews();
+      title(heading);
+      if (text != null && !text.isEmpty()) message(text);
+      row(R.string.cancel, "", () -> {
+        if (joining != null) joining.cancel();
+      });
+    }
+
+    @Override
+    public void closed() {
+      joining = null;
+      if (screen == Screen.JOIN) home();
+    }
+  };
+  // ---- Entering an online play code ----
+  private final StringBuilder code = new StringBuilder();
+  private CodeView codeView;
+  private HintBar.HoldRing holdRing;
+  private long holdStarted;
+  private static final long HOLD_MS = 3000;
+  /** Holding Select for three seconds leaves the code screen; the ring fills meanwhile. */
+  private final Runnable cancelCode = new Runnable() {
+    public void run() {
+      if (screen != Screen.CODE) return;
+      float progress = (android.os.SystemClock.uptimeMillis() - holdStarted) / (float) HOLD_MS;
+      if (progress >= 1f) {
+        if (holdRing != null) holdRing.setProgress(0);
+        Sounds.play(Sounds.Sound.BACK);
+        home();
+        return;
+      }
+      if (holdRing != null) holdRing.setProgress(progress);
+      handler.postDelayed(this, 16);
+    }
+  };
+  private void enterCode() {
+    if (joining != null) {
+      NetJoin previous = joining;
+      joining = null;
+      previous.cancel();
+    }
+    screen = Screen.CODE;
+    code.setLength(0);
+    body.removeAllViews();
+    title(R.string.enter_a_code);
+    message(R.string.enter_code_hint);
+    codeView = new CodeView(this, library, fg);
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(56));
+    params.topMargin = dp(18);
+    body.addView(codeView, params);
+    // Touch screens without a controller tap the buttons instead.
+    LinearLayout pad = new LinearLayout(this);
+    pad.setGravity(Gravity.CENTER);
+    for (int i = 0; i < Online.SYMBOLS.length; i++) {
+      int digit = i;
+      ControllerGlyph button =
+          new ControllerGlyph(this, ControllerGlyph.printed(library, Online.SYMBOLS[i]), muted);
+      button.setFocusable(false);
+      button.setOnClickListener(v -> codeDigit(digit));
+      LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(dp(30), dp(30));
+      buttonParams.leftMargin = buttonParams.rightMargin = dp(3);
+      pad.addView(button, buttonParams);
+    }
+    LinearLayout.LayoutParams padParams = new LinearLayout.LayoutParams(-1, -2);
+    padParams.topMargin = dp(24);
+    body.addView(pad, padParams);
+    drawControlHints();
+  }
+  private void codeDigit(int digit) {
+    if (screen != Screen.CODE || code.length() >= Online.LENGTH) return;
+    code.append(digit);
+    Sounds.play(Sounds.Sound.CODE_KEY);
+    codeView.show(code.toString());
+    if (code.length() == Online.LENGTH)
+      joining = NetJoin.withCode(this, library, joinScreen, code.toString());
+  }
+  /** On the code screen every button is part of the code; holding Select cancels. */
+  private boolean codeKey(KeyEvent event) {
+    int key = event.getKeyCode();
+    boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+    if (key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN) return false;
+    if (key == KeyEvent.KEYCODE_BUTTON_SELECT) {
+      // Held keys repeat; only the first press starts the timer and only letting go stops it.
+      if (down && event.getRepeatCount() == 0) {
+        holdStarted = android.os.SystemClock.uptimeMillis();
+        handler.removeCallbacks(cancelCode);
+        handler.post(cancelCode);
+      } else if (!down) {
+        handler.removeCallbacks(cancelCode);
+        if (holdRing != null) holdRing.setProgress(0);
+      }
+      return true;
+    }
+    if (key == KeyEvent.KEYCODE_BACK) { // phones: the system back gesture
+      if (down) home();
+      return true;
+    }
+    if (!down || event.getRepeatCount() > 0) return true;
+    int digit = key == KeyEvent.KEYCODE_BUTTON_A ? 0
+        : key == KeyEvent.KEYCODE_BUTTON_B         ? 1
+        : key == KeyEvent.KEYCODE_BUTTON_X         ? 2
+        : key == KeyEvent.KEYCODE_BUTTON_Y         ? 3
+        : key == KeyEvent.KEYCODE_DPAD_UP          ? 4
+        : key == KeyEvent.KEYCODE_DPAD_DOWN        ? 5
+        : key == KeyEvent.KEYCODE_DPAD_LEFT        ? 6
+        : key == KeyEvent.KEYCODE_DPAD_RIGHT       ? 7
+        : key == KeyEvent.KEYCODE_BUTTON_L1        ? 8
+        : key == KeyEvent.KEYCODE_BUTTON_R1        ? 9
+                                                   : -1;
+    if (digit >= 0) codeDigit(digit);
+    return true;
+  }
   private void message(int value) {
     message(getString(value));
   }
@@ -635,6 +778,8 @@ public class MainActivity extends Activity {
         screenshotFocus = 0;
         screenshots();
       });
+    if (library.root != null)
+      row(R.string.join_game, "", this::joinGame);
     row("RetroAchievements", "", this::openRetroAchievements);
     row(R.string.android, "", this::openApps);
     row(R.string.settings, "", this::settings);
@@ -678,6 +823,7 @@ public class MainActivity extends Activity {
     rememberSelection(focused);
     int previousScroll = scroll.getScrollY();
     boolean added = library.toggleFavourite(game);
+    Sounds.play(added ? Sounds.Sound.TOGGLE_ON : Sounds.Sound.TOGGLE_OFF);
     PocketNotice.show(this,
         getString(added ? R.string.added_x_to_favourites : R.string.removed_x_from_favourites,
             game.title));
@@ -886,6 +1032,13 @@ public class MainActivity extends Activity {
       row(getResources().getQuantityString(R.plurals.reset_game_overrides_n, overrides, overrides),
           "", this::resetGameOverrides);
     booleanOption(R.string.boot_intros, "bootIntros", true);
+    booleanOption(R.string.rumble, "rumble", true);
+    booleanOption(R.string.rewind, "rewind", true);
+    choiceOption(R.string.borders, "borders",
+        new String[] {Borders.NSO, Borders.CONSOLE, Borders.NONE}, CoreActivity.borderLabels(this));
+    choiceOption(R.string.player_icon, "playerIcon",
+        new String[] {PlayerAvatar.AUTOMATIC, PlayerAvatar.DISCORD, PlayerAvatar.RETROACHIEVEMENTS},
+        new String[] {getString(R.string.automatic), "Discord", "RetroAchievements"});
     // Off: every game goes to its standalone app, then RetroArch.
     row(R.string.built_in_emulators, onOff(library.builtInDefault()), () -> {
       int previousScroll = scroll.getScrollY();
@@ -1008,6 +1161,7 @@ public class MainActivity extends Activity {
             -> choose(R.string.shortcut, new String[] {"Start + Select", "L3 + R3", "Select + X"},
                 "menuCombo"));
     booleanOption(R.string.control_hints, "controlHints", true);
+    booleanOption(R.string.swap_buttons, "swapButtons", false);
   }
   private void integrationSettings() {
     screen = Screen.INTEGRATIONS;
@@ -1479,6 +1633,7 @@ public class MainActivity extends Activity {
     screen = Screen.SYSTEM_SETTINGS;
     body.removeAllViews();
     title(R.string.system);
+    booleanOption(R.string.sounds, "sounds", true);
     row(R.string.language, L10n.option(this, library.get("language", "System")),
         () -> choose(R.string.language, new String[] {"System", "English", "Deutsch"}, "language"));
     row(R.string.second_screen, L10n.option(this, library.get("secondScreen", "Off")),
@@ -1692,6 +1847,27 @@ public class MainActivity extends Activity {
       restoreScroll(previousScroll);
     });
   }
+  /** A setting with fixed values; the first value is the default. */
+  private void choiceOption(int label, String key, String[] values, String[] labels) {
+    String current = library.get(key, values[0]);
+    int selected = 0;
+    for (int i = 0; i < values.length; i++)
+      if (values[i].equals(current)) selected = i;
+    int chosen = selected;
+    row(label, labels[selected], () -> {
+      Screen destination = screen;
+      int previousScroll = scroll.getScrollY();
+      new PocketDialog.Builder(this)
+          .setTitle(label)
+          .setSingleChoiceItems(labels, chosen, (dialog, choice) -> {
+            library.put(key, values[choice]);
+            showScreen(destination);
+            restoreSelection(destination, false);
+            restoreScroll(previousScroll);
+          })
+          .show();
+    });
+  }
   private void booleanOption(int label, String key, boolean defaultValue) {
     row(label, onOff(library.get(key, defaultValue)), () -> {
       Screen destination = screen;
@@ -1799,6 +1975,12 @@ public class MainActivity extends Activity {
       if (focused != null) rememberSelection(focused);
       infocenter();
       restoreSelection(Screen.INFOCENTER, false);
+    }
+    if (request == NetJoin.PERMISSION_REQUEST) {
+      if (NetJoin.permitted(this))
+        joinGame();
+      else
+        PocketNotice.show(this, R.string.nearby_permission_needed);
     }
   }
   /** A row whose value changes with left/right; A also steps up. */
@@ -2152,16 +2334,49 @@ public class MainActivity extends Activity {
         || name.endsWith(".state.auto") || name.endsWith(".mcr")
         || name.endsWith(".rtc") || name.matches(".*\\.state[0-9]+");
   }
+  private long lastNavigation;
+  private boolean swappingKeys;
   private void launch(Library.Game game) {
+    Sounds.play(Sounds.Sound.LAUNCH);
     GameLauncher.launch(this, library, game);
   }
   @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
     int key = event.getKeyCode();
+    if (event.getAction() == KeyEvent.ACTION_DOWN) Sounds.wake();
+    if (screen == Screen.CODE && codeKey(event)) return true;
+    // Swap buttons: everything below sees the swapped button; codes above use printed ones.
+    if (!swappingKeys) {
+      KeyEvent swapped = Buttons.swap(event);
+      if (swapped != event) {
+        swappingKeys = true;
+        try {
+          return dispatchKeyEvent(swapped);
+        } finally {
+          swappingKeys = false;
+        }
+      }
+    }
+    if (event.getAction() == KeyEvent.ACTION_DOWN
+        && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN
+            || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
+            || key == KeyEvent.KEYCODE_BUTTON_L2 || key == KeyEvent.KEYCODE_BUTTON_R2))
+      lastNavigation = android.os.SystemClock.uptimeMillis();
     if (key == KeyEvent.KEYCODE_BUTTON_B || key == KeyEvent.KEYCODE_BACK) {
-      if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+      if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+        if (screen != Screen.HOME) Sounds.play(Sounds.Sound.BACK);
         navigateBack();
+      }
       return true;
+    }
+    if ((key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_DPAD_CENTER)
+        && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
+        && getCurrentFocus() != null) {
+      int before = Sounds.played;
+      boolean handled = super.dispatchKeyEvent(event);
+      // Actions with a sound of their own (starting a game) replace the select sound.
+      if (handled && Sounds.played == before) Sounds.play(Sounds.Sound.SELECT);
+      return handled;
     }
     String combo = library.get("menuCombo", "Start + Select");
     int first =
@@ -2193,8 +2408,10 @@ public class MainActivity extends Activity {
       return true;
     }
     if (key == KeyEvent.KEYCODE_BUTTON_R1) {
-      if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+      if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+        Sounds.play(screen == Screen.INFOCENTER ? Sounds.Sound.CLOSE : Sounds.Sound.OPEN);
         toggleInfocenter();
+      }
       return true;
     }
     if (key == KeyEvent.KEYCODE_BUTTON_L2 || key == KeyEvent.KEYCODE_BUTTON_R2) {
@@ -2210,6 +2427,7 @@ public class MainActivity extends Activity {
         secondHeld = down;
       if (firstHeld && secondHeld && !comboTriggered) {
         comboTriggered = true;
+        Sounds.play(Sounds.Sound.OPEN);
         new PocketDialog.Builder(this)
             .setItems(new String[] {getString(R.string.library), getString(R.string.settings),
                           getString(R.string.android), getString(R.string.infocenter)},
@@ -2253,6 +2471,13 @@ public class MainActivity extends Activity {
         toggleInfocenter();
         return;
       case SCREENSHOTS:
+        home();
+        break;
+      case JOIN:
+        if (joining != null) joining.cancel();
+        else home();
+        break;
+      case CODE:
         home();
         break;
       case RETROACHIEVEMENTS:
@@ -2308,6 +2533,8 @@ public class MainActivity extends Activity {
   private void showScreen(Screen destination) {
     switch (destination) {
       case HOME:
+      case JOIN:
+      case CODE:
         home();
         break;
       case SYSTEMS:

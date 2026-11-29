@@ -19,7 +19,7 @@ final class RichRow {
   static final class Entry {
     final String title, detail, trailing, imageUrl;
     final boolean dimmed, header;
-    boolean round;
+    boolean round, wide;
 
     Entry(String title, String detail, String trailing, String imageUrl, boolean dimmed) {
       this(title, detail, trailing, imageUrl, dimmed, false);
@@ -38,6 +38,12 @@ final class RichRow {
     /** Shows the image as a circle, e.g. for avatars. */
     Entry rounded() {
       round = true;
+      return this;
+    }
+
+    /** Shows the image at 16:9, e.g. a screenshot. */
+    Entry wide() {
+      wide = true;
       return this;
     }
 
@@ -103,7 +109,8 @@ final class RichRow {
     image.setBackground(placeholder);
     image.setClipToOutline(true);
     LinearLayout.LayoutParams imageParams =
-        new LinearLayout.LayoutParams(dp(context, 42), dp(context, 42));
+        new LinearLayout.LayoutParams(dp(context, entry.wide ? 75 : 42), dp(context, 42));
+    if (entry.wide) image.setScaleType(ImageView.ScaleType.CENTER_CROP);
     imageParams.rightMargin = dp(context, 12);
     if (entry.imageUrl != null) {
       row.addView(image, imageParams);

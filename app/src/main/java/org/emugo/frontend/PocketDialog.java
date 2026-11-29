@@ -121,6 +121,14 @@ final class PocketDialog {
       return this;
     }
 
+    /** Starts close to the top, for long menus such as the in-game pause menu. */
+    Builder nearTop() {
+      topPadding = 24;
+      return this;
+    }
+
+    private int topPadding = 72;
+
     Builder keepOpenOnItemClick() {
       dismissOnItemClick = false;
       return this;
@@ -131,6 +139,36 @@ final class PocketDialog {
       title = pageTitle;
       message = null;
       customView = null;
+      positiveLabel = null;
+      negativeLabel = null;
+      items = values;
+      selectedIndex = selected;
+      itemClick = click;
+      entries = null;
+      if (activeDialog != null) renderPage();
+    }
+
+    /** A page with a message above its choices, such as a status with a way out. */
+    void replacePage(String pageTitle, String text, String[] values, int selected,
+        DialogInterface.OnClickListener click) {
+      title = pageTitle;
+      message = text;
+      customView = null;
+      positiveLabel = null;
+      negativeLabel = null;
+      items = values;
+      selectedIndex = selected;
+      itemClick = click;
+      entries = null;
+      if (activeDialog != null) renderPage();
+    }
+
+    /** A page with a message, a view (such as a code) and choices below it. */
+    void replacePage(String pageTitle, String text, View view, String[] values, int selected,
+        DialogInterface.OnClickListener click) {
+      title = pageTitle;
+      message = text;
+      customView = view;
       positiveLabel = null;
       negativeLabel = null;
       items = values;
@@ -154,6 +192,8 @@ final class PocketDialog {
       if (activeDialog != null) renderPage();
     }
 
+    private long lastNavigation;
+
     Dialog show() {
       Library library = new Library(activity);
       activeColors = ThemePalette.resolve(activity, library);
@@ -161,13 +201,29 @@ final class PocketDialog {
       boldFont = font("fonts/nunito-bold.ttf");
       Dialog dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar) {
         @Override
-        public boolean dispatchKeyEvent(KeyEvent event) {
+        public boolean dispatchKeyEvent(KeyEvent original) {
+          KeyEvent event = Buttons.swap(original);
           int key = event.getKeyCode();
           boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+          if (down) Sounds.wake();
+          if (down && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN
+                  || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
+                  || key == KeyEvent.KEYCODE_BUTTON_L2 || key == KeyEvent.KEYCODE_BUTTON_R2))
+            lastNavigation = android.os.SystemClock.uptimeMillis();
+          if (down && event.getRepeatCount() == 0
+              && (key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_DPAD_CENTER)
+              && getCurrentFocus() != null && !(getCurrentFocus() instanceof EditText)) {
+            // Actions with a sound of their own (screenshot, game start) replace the select.
+            int before = Sounds.played;
+            boolean handled = super.dispatchKeyEvent(event);
+            if (Sounds.played == before) Sounds.play(Sounds.Sound.SELECT);
+            return handled;
+          }
           if (key == KeyEvent.KEYCODE_BUTTON_B || key == KeyEvent.KEYCODE_BACK) {
             if (getCurrentFocus() instanceof EditText && key == KeyEvent.KEYCODE_BACK)
               return super.dispatchKeyEvent(event);
             if (down && event.getRepeatCount() == 0) {
+              Sounds.play(Sounds.Sound.BACK);
               if (backAction != null) backAction.run();
               else cancel();
             }
@@ -202,7 +258,7 @@ final class PocketDialog {
       frame.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
       LinearLayout content = new LinearLayout(activity);
       content.setOrientation(LinearLayout.VERTICAL);
-      content.setPadding(dp(8), dp(72), dp(8), dp(48));
+      content.setPadding(dp(8), dp(topPadding), dp(8), dp(topPadding == 72 ? 48 : 24));
       int width =
           Math.min(dp(390), activity.getResources().getDisplayMetrics().widthPixels - dp(48));
       scroll.addView(content,
@@ -212,6 +268,13 @@ final class PocketDialog {
       activeScroll = scroll;
       renderPage();
       dialog.setContentView(frame);
+      Sounds.init(activity);
+      dialog.getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(
+          (before, after) -> {
+            if (before != null && after != null
+                && android.os.SystemClock.uptimeMillis() - lastNavigation < 250)
+              Sounds.play(Sounds.Sound.MOVE);
+          });
       dialog.show();
       Window window = dialog.getWindow();
       if (window != null) {
@@ -370,6 +433,15 @@ final class PocketDialog {
       row.setStateListAnimator(null);
       row.setForeground(null);
       row.setOnClickListener(v -> action.run());
+      // On press, like the launcher's rows, so the action runs (and plays any sound of its own)
+      // before the dialog decides whether to play the select sound.
+      row.setOnKeyListener((v, key, e) -> {
+        if (key != KeyEvent.KEYCODE_BUTTON_A && key != KeyEvent.KEYCODE_DPAD_CENTER
+            && key != KeyEvent.KEYCODE_ENTER)
+          return false;
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) action.run();
+        return true;
+      });
       row.setOnFocusChangeListener((v, focused) -> {
         int selectedText = Color.luminance(colors.accent) > 0.5
             ? 0xff101112 : 0xfff7f7f5;

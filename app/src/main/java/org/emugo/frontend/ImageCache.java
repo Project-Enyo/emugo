@@ -2,6 +2,7 @@ package org.emugo.frontend;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
@@ -36,6 +37,18 @@ final class ImageCache {
     Bitmap cached = memory.get(url);
     if (cached != null) {
       done.accept(cached);
+      return;
+    }
+    if (url.startsWith("content://")) {
+      // A local picture; anything after # only keeps the cache entry fresh (e.g. a time).
+      int hash = url.indexOf('#');
+      Uri uri = Uri.parse(hash < 0 ? url : url.substring(0, hash));
+      workers.execute(() -> {
+        Bitmap image = decodeScaled(context, uri, 320);
+        if (image == null) return;
+        memory.put(url, image);
+        main.post(() -> done.accept(image));
+      });
       return;
     }
     File dir = new File(context.getCacheDir(), "images");
@@ -98,6 +111,24 @@ final class ImageCache {
       Bitmap result = image;
       main.post(() -> done.accept(result));
     });
+  }
+
+  private static Bitmap decodeScaled(Context context, Uri uri, int width) {
+    try {
+      BitmapFactory.Options bounds = new BitmapFactory.Options();
+      bounds.inJustDecodeBounds = true;
+      try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+        BitmapFactory.decodeStream(in, null, bounds);
+      }
+      BitmapFactory.Options options = new BitmapFactory.Options();
+      options.inSampleSize = 1;
+      while (bounds.outWidth / (options.inSampleSize * 2) >= width) options.inSampleSize *= 2;
+      try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+        return BitmapFactory.decodeStream(in, null, options);
+      }
+    } catch (Exception e) {
+      return null;
+    }
   }
 
   private static String key(String url) {
