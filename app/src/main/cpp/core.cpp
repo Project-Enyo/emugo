@@ -1238,11 +1238,21 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
         serviceNetpacket();
         auto runStart = std::chrono::steady_clock::now();
         run();
-        if (netActive) {
+        {
           double ran = std::chrono::duration<double, std::milli>(
                            std::chrono::steady_clock::now() - runStart).count();
           netStats.runMs += ran;
           if (ran > netStats.runMax) netStats.runMax = ran;
+          // Outside sessions too, every 600 frames: how long the core takes.
+          static uint32_t localFrames = 0;
+          if (!netActive && ++localFrames % 600 == 0) {
+            __android_log_print(ANDROID_LOG_INFO, "EmuGo-core",
+                                "600 frames: core %.1f ms average, %.1f ms worst",
+                                netStats.runMs / 600, netStats.runMax);
+            netStats.runMs = netStats.runMax = 0;
+          }
+        }
+        if (netActive) {
           if (netFrame > 0 && netFrame % 300 == 0) {
             __android_log_print(ANDROID_LOG_INFO, "EmuGo-net",
                                 "frames to %u: core %.1f ms average, %.1f ms worst; waited for the"

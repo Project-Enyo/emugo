@@ -87,6 +87,10 @@ static uint32_t targetFrame;
 static uint8_t ramView[2 * RAM_SIZE]; /* both systems' work RAM, for the desync check */
 static char systemDir[4096];
 static int firstChoice; /* which system gets the first turn; tests swap it */
+static int16_t resampled[2][AUDIO_MAX * 2];
+#define MIX_QUEUE (AUDIO_MAX * 2)
+static int16_t mixQueue[2][MIX_QUEUE * 2];
+static int mixQueued[2];
 
 static const int keymap[] = {
 	RETRO_DEVICE_ID_JOYPAD_A,     RETRO_DEVICE_ID_JOYPAD_B,    RETRO_DEVICE_ID_JOYPAD_SELECT,
@@ -380,6 +384,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game) {
 #ifdef DUALGBA_TEST
 	firstChoice = getenv("DUALGBA_ORDER") && atoi(getenv("DUALGBA_ORDER")) == 1;
 #endif
+	mixQueued[0] = mixQueued[1] = 0;
 	loaded = true;
 	deferred = true;
 	return true;
@@ -461,7 +466,7 @@ static void runBothFrames(void) {
 	}
 }
 
-static int16_t resampled[2][AUDIO_MAX * 2];
+
 
 /* This frame's sound at OUTPUT_RATE, from the rate the game runs the GBA's sound at now. */
 static int drainAudio(int index) {
@@ -530,12 +535,22 @@ RETRO_API void retro_run(void) {
 		}
 		return;
 	}
-	/* Two players on one device hear both systems. */
-	int count = counts[0] > counts[1] ? counts[0] : counts[1];
+	/* Two players on one device hear both systems. The two seldom deliver exactly the same
+	 * number of samples in a frame, so each goes into a queue and only what both have is mixed;
+	 * padding the shorter one with silence made a little gap every frame (a gurgling sound). */
+	for (int i = 0; i < 2; i++) {
+		int room = MIX_QUEUE - mixQueued[i];
+		int add = counts[i] < room ? counts[i] : room;
+		memcpy(mixQueue[i] + mixQueued[i] * 2, resampled[i], (size_t) add * 2 * sizeof(int16_t));
+		mixQueued[i] += add;
+	}
+	int count = mixQueued[0] < mixQueued[1] ? mixQueued[0] : mixQueued[1];
 	for (int i = 0; i < count * 2; i++) {
-		int a = i < counts[0] * 2 ? resampled[0][i] : 0;
-		int b = i < counts[1] * 2 ? resampled[1][i] : 0;
-		resampled[0][i] = (int16_t) ((a + b) / 2);
+		resampled[0][i] = (int16_t) ((mixQueue[0][i] + mixQueue[1][i]) / 2);
+	}
+	for (int i = 0; i < 2; i++) {
+		mixQueued[i] -= count;
+		memmove(mixQueue[i], mixQueue[i] + count * 2, (size_t) mixQueued[i] * 2 * sizeof(int16_t));
 	}
 	if (count > 0) {
 		audio_batch_cb(resampled[0], count);
