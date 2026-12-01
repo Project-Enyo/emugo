@@ -18,6 +18,8 @@ final class Online {
   static final String[] SYMBOLS = {"A", "B", "X", "Y", "UP", "DOWN", "LEFT", "RIGHT", "L", "R"};
   static final int LENGTH = 8;
   static final long VALID_MS = 10 * 60 * 1000;
+  /** Long enough for port guessing when one side is on mobile data. */
+  private static final long PUNCH_MS = 20000;
 
   interface Linked {
     /** A punched, running link to the other device; on a background thread. */
@@ -57,9 +59,14 @@ final class Online {
     new Thread(() -> {
       Rendezvous.Secret secret = new Rendezvous.Secret(code);
       if (online.stopped) return;
+      java.util.Set<String> answered = new java.util.HashSet<>();
       online.rendezvous = new Rendezvous(secret, message -> {
         if (online.stopped || !"join".equals(message.optString("r"))) return;
         String request = message.optString("id");
+        // The guest asks again every few seconds until it hears back; punch once per guest.
+        synchronized (answered) {
+          if (!answered.add(request)) return;
+        }
         String guest = message.optString("n", "?");
         List<String> theirs = list(message.optJSONArray("c"));
         // Each player gets a fresh socket, so one who gives up does not block the next.
@@ -71,8 +78,12 @@ final class Online {
                                           .put("r", "host")
                                           .put("to", request)
                                           .put("n", myName)
-                                          .put("c", json(mine)));
-            if (!online.stopped && link.punch(theirs, 12000)) {
+                                          .put("c", json(mine))
+                                          .put("p", link.publicCandidate())
+                                          .put("nat", link.nat()));
+            if (!online.stopped
+                && link.punch(theirs, message.optString("p", null),
+                    message.optString("nat", UdpLink.UNKNOWN), PUNCH_MS)) {
               link.start();
               linked.onLink(link, guest);
             } else {
@@ -112,7 +123,9 @@ final class Online {
                               .put("r", "join")
                               .put("id", request)
                               .put("n", myName)
-                              .put("c", json(mine));
+                              .put("c", json(mine))
+                              .put("p", link.publicCandidate())
+                              .put("nat", link.nat());
         long deadline = System.currentTimeMillis() + 25000;
         synchronized (answered) {
           // Asked again every few seconds: relays only pass messages on to those listening.
@@ -122,7 +135,8 @@ final class Online {
           }
         }
         if (answer[0] != null && !online.stopped
-            && link.punch(list(answer[0].optJSONArray("c")), 12000)) {
+            && link.punch(list(answer[0].optJSONArray("c")), answer[0].optString("p", null),
+                answer[0].optString("nat", UdpLink.UNKNOWN), PUNCH_MS)) {
           link.start();
           online.closeRendezvous();
           linked.onLink(link, answer[0].optString("n", "?"));

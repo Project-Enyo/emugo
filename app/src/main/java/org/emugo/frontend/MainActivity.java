@@ -427,7 +427,7 @@ public class MainActivity extends Activity {
     hintBar.setVisibility(library.get("controlHints", true) ? View.VISIBLE : View.GONE);
     controlHints.clear();
     if (screen == Screen.CODE) {
-      holdRing = controlHints.holdHint("SELECT", getString(R.string.hold_to_cancel));
+      holdRing = controlHints.holdHint("SELECT", getString(R.string.delete_hold_to_cancel));
       return;
     }
     controlHints.hint("DPAD", getString(R.string.move));
@@ -817,7 +817,18 @@ public class MainActivity extends Activity {
     if (code.length() == Online.LENGTH)
       joining = NetJoin.withCode(this, library, joinScreen, code.toString());
   }
-  /** On the code screen every button is part of the code; holding Select cancels. */
+  private void codeDelete() {
+    if (screen != Screen.CODE || code.length() == 0) return;
+    if (joining != null) {
+      NetJoin previous = joining;
+      joining = null;
+      previous.cancel();
+    }
+    code.setLength(code.length() - 1);
+    Sounds.play(Sounds.Sound.BACK);
+    codeView.show(code.toString());
+  }
+  /** On the code screen every button is part of the code; pressing Select deletes, holding it cancels. */
   private boolean codeKey(KeyEvent event) {
     int key = event.getKeyCode();
     boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
@@ -831,6 +842,8 @@ public class MainActivity extends Activity {
       } else if (!down) {
         handler.removeCallbacks(cancelCode);
         if (holdRing != null) holdRing.setProgress(0);
+        // A short press takes back the last button.
+        if (android.os.SystemClock.uptimeMillis() - holdStarted < 400) codeDelete();
       }
       return true;
     }

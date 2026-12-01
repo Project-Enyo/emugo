@@ -420,6 +420,7 @@
     <string name="online_with_a_code">Online mit einem Code</string>
     <string name="your_code">Dein Code</string>
     <string name="your_code_detail">Auf dem anderen Gerät: Start > Spiel beitreten > Code eingeben, dann diese Tasten drücken. Der Code gilt für einen Mitspieler und zehn Minuten.</string>
+    <string name="delete_hold_to_cancel">Löschen · halten zum Abbrechen</string>
     <string name="hold_to_cancel">Halten zum Abbrechen</string>
     <string name="enter_a_code">Code eingeben</string>
     <string name="enter_a_code_detail">Mit jemandem online spielen</string>

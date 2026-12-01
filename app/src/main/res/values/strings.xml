@@ -420,6 +420,7 @@
     <string name="online_with_a_code">Online with a code</string>
     <string name="your_code">Your code</string>
     <string name="your_code_detail">On the other device: Home > Join a game > Enter a code, then press these buttons. The code works for one player and for ten minutes.</string>
+    <string name="delete_hold_to_cancel">Delete · hold to cancel</string>
     <string name="hold_to_cancel">Hold to cancel</string>
     <string name="enter_a_code">Enter a code</string>
     <string name="enter_a_code_detail">Play with someone online</string>

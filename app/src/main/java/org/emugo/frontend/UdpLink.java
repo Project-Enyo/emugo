@@ -12,6 +12,9 @@ import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -27,7 +30,7 @@ import javax.crypto.spec.SecretKeySpec;
  * A direct connection between two devices over the internet without port forwarding: each side
  * learns its public address from public STUN servers, the addresses are swapped through
  * {@link Rendezvous}, and both send to each other at once so their routers let the replies in
- * (hole punching). On top runs a small reliable, ordered stream, every packet sealed with AES-GCM
+ * (hole punching), guessing ports when a mobile network's router changes them. On top runs a small reliable, ordered stream, every packet sealed with AES-GCM
  * under the code's key, so {@link NetSession} works on it as on a TCP socket.
  */
 final class UdpLink {
@@ -37,16 +40,26 @@ final class UdpLink {
   private static final int PROBE = 1, PROBE_ACK = 2, DATA = 3, ACK = 4, CLOSE = 5;
   private static final int MAX_PAYLOAD = 1100;
   private static final int WINDOW = 1024;
+  /** Extra sockets a router that changes ports opens, so the other side's guesses can hit one. */
+  private static final int EXTRA_SOCKETS = 200;
+  /** Plain probing gets this long before port guessing starts. */
+  private static final long PLAIN_MS = 1500;
 
-  private final DatagramSocket socket;
+  /** Router kinds as sent to the other side: one public port for everything, or one per destination. */
+  static final String CONE = "c", SYMMETRIC = "s", UNKNOWN = "?";
+
+  private volatile DatagramChannel channel;
   private final SecretKeySpec key;
   private final SecureRandom random = new SecureRandom();
   private final Cipher sealer, opener;
   private volatile InetSocketAddress peer;
   private volatile boolean closed;
+  private InetSocketAddress publicAddress;
+  private String nat = UNKNOWN;
 
   UdpLink(byte[] key) throws IOException {
-    socket = new DatagramSocket(); // dual stack: IPv6 where available reaches past most NATs
+    channel = DatagramChannel.open(); // dual stack: IPv6 where available reaches past most NATs
+    channel.socket().bind(null);
     this.key = new SecretKeySpec(key, "AES");
     try {
       sealer = Cipher.getInstance("AES/GCM/NoPadding");
@@ -61,9 +74,9 @@ final class UdpLink {
   /** Addresses the other side can try: public (from STUN), then this device's own. */
   List<String> candidates() {
     List<String> out = new ArrayList<>();
-    InetSocketAddress mapped = stun();
-    if (mapped != null) out.add(format(mapped));
-    int port = socket.getLocalPort();
+    stun();
+    if (publicAddress != null) out.add(format(publicAddress));
+    int port = channel.socket().getLocalPort();
     try {
       for (NetworkInterface net : Collections.list(NetworkInterface.getNetworkInterfaces())) {
         if (!net.isUp() || net.isLoopback()) continue;
@@ -75,8 +88,18 @@ final class UdpLink {
       }
     } catch (Exception ignored) {
     }
-    android.util.Log.i("EmuGo-net", "candidates " + out);
+    android.util.Log.i("EmuGo-net", "candidates " + out + " nat " + nat);
     return out;
+  }
+
+  /** The public IPv4 address STUN saw, as a candidate, or null. Valid after candidates(). */
+  String publicCandidate() {
+    return publicAddress == null ? null : format(publicAddress);
+  }
+
+  /** CONE, SYMMETRIC or UNKNOWN. Valid after candidates(). */
+  String nat() {
+    return nat;
   }
 
   private static String format(InetSocketAddress address) {
@@ -87,6 +110,7 @@ final class UdpLink {
   }
 
   static InetSocketAddress parse(String candidate) {
+    if (candidate == null) return null;
     int split = candidate.lastIndexOf('|');
     try {
       return new InetSocketAddress(InetAddress.getByName(candidate.substring(0, split)),
@@ -96,47 +120,78 @@ final class UdpLink {
     }
   }
 
-  /** This socket's public address as STUN servers see it, or null. */
-  private InetSocketAddress stun() {
+  /**
+   * Asks every STUN server over IPv4 at once (a phone that prefers IPv6 would otherwise never
+   * learn its public IPv4 address). Two servers seeing different ports means the router picks a
+   * new port per destination, as mobile networks do; plain hole punching cannot reach those.
+   */
+  private void stun() {
+    List<InetSocketAddress> mapped = new ArrayList<>();
     try {
-      socket.setSoTimeout(1200);
-      byte[] transaction = new byte[12];
+      DatagramSocket socket = channel.socket();
+      List<byte[]> transactions = new ArrayList<>();
       for (String[] server : STUN) {
+        InetAddress host = null;
+        try {
+          for (InetAddress address : InetAddress.getAllByName(server[0]))
+            if (address instanceof Inet4Address) {
+              host = address;
+              break;
+            }
+        } catch (Exception ignored) {
+        }
+        if (host == null) continue;
+        byte[] transaction = new byte[12];
         random.nextBytes(transaction);
         ByteBuffer request = ByteBuffer.allocate(20);
         request.putShort((short) 0x0001).putShort((short) 0).putInt(0x2112A442).put(transaction);
-        InetAddress host;
         try {
-          host = InetAddress.getByName(server[0]);
-        } catch (Exception e) {
-          continue;
+          socket.send(new DatagramPacket(request.array(), 20, host, Integer.parseInt(server[1])));
+          transactions.add(transaction);
+        } catch (IOException ignored) {
+          // No IPv4 route at all; the device's own addresses are all there is.
         }
-        socket.send(new DatagramPacket(request.array(), 20, host, Integer.parseInt(server[1])));
-        byte[] buffer = new byte[512];
+      }
+      long deadline = System.currentTimeMillis() + 1500;
+      byte[] buffer = new byte[512];
+      while (mapped.size() < transactions.size()) {
+        long left = deadline - System.currentTimeMillis();
+        if (left <= 0) break;
+        socket.setSoTimeout((int) left);
         DatagramPacket reply = new DatagramPacket(buffer, buffer.length);
         try {
           socket.receive(reply);
         } catch (SocketTimeoutException e) {
-          continue;
+          break;
         }
-        InetSocketAddress mapped = parseStun(ByteBuffer.wrap(buffer, 0, reply.getLength()));
-        if (mapped != null) return mapped;
+        InetSocketAddress address =
+            parseStun(ByteBuffer.wrap(buffer, 0, reply.getLength()), transactions);
+        if (address != null) mapped.add(address);
       }
     } catch (IOException ignored) {
     } finally {
       try {
-        socket.setSoTimeout(0);
+        channel.socket().setSoTimeout(0);
       } catch (IOException ignored) {
       }
     }
-    return null;
+    if (mapped.isEmpty()) return;
+    publicAddress = mapped.get(0);
+    if (mapped.size() < 2) return;
+    nat = CONE;
+    for (InetSocketAddress other : mapped)
+      if (!other.equals(publicAddress)) nat = SYMMETRIC;
   }
 
-  private static InetSocketAddress parseStun(ByteBuffer reply) {
+  private static InetSocketAddress parseStun(ByteBuffer reply, List<byte[]> transactions) {
     if (reply.remaining() < 20 || reply.getShort() != 0x0101) return null;
     int length = reply.getShort() & 0xffff;
     int cookie = reply.getInt();
-    reply.position(reply.position() + 12);
+    byte[] transaction = new byte[12];
+    reply.get(transaction);
+    boolean ours = false;
+    for (byte[] sent : transactions) ours |= java.util.Arrays.equals(sent, transaction);
+    if (!ours) return null;
     int end = Math.min(reply.limit(), 20 + length);
     while (reply.position() + 4 <= end) {
       int type = reply.getShort() & 0xffff;
@@ -166,60 +221,148 @@ final class UdpLink {
 
   /**
    * Sends probes to every candidate until one answers; true once the other side is reachable.
-   * Both sides do this at the same time, which opens the way through both routers.
+   * Both sides do this at the same time, which opens the way through both routers. When that is
+   * not enough because a router hands out a new port per destination (mobile data), the side
+   * behind it opens many sockets towards the other side, and the other side guesses ports on its
+   * public address until a guess meets one of them.
    */
-  boolean punch(List<String> remote, long timeoutMs) throws IOException {
+  boolean punch(List<String> remote, String remotePublic, String remoteNat, long timeoutMs)
+      throws IOException {
     List<InetSocketAddress> targets = new ArrayList<>();
     for (String candidate : remote) {
       InetSocketAddress address = parse(candidate);
-      if (address != null) targets.add(address);
+      if (address != null && !targets.contains(address)) targets.add(address);
     }
-    long deadline = System.currentTimeMillis() + timeoutMs;
-    socket.setSoTimeout(100);
-    byte[] buffer = new byte[2048];
+    InetSocketAddress theirPublic = parse(remotePublic);
+    if (theirPublic != null && !(theirPublic.getAddress() instanceof Inet4Address))
+      theirPublic = null;
+    if (remoteNat == null) remoteNat = UNKNOWN;
+    // Guess their ports when their router may change them; open many sockets when ours may.
+    boolean guess = theirPublic != null && !CONE.equals(remoteNat);
+    boolean spread = theirPublic != null && !CONE.equals(nat);
+
+    long started = System.currentTimeMillis();
+    long deadline = started + timeoutMs;
+    Selector selector = Selector.open();
+    List<DatagramChannel> extras = new ArrayList<>();
+    DatagramChannel chosen = null;
     boolean answered = false;
+    ByteBuffer buffer = ByteBuffer.allocate(2048);
+    int ring = 1;
+    long nextKeepalive = 0;
     try {
-      while (System.currentTimeMillis() < deadline) {
-        if (peer == null)
-          for (InetSocketAddress target : targets) {
-            try {
-              send(target, PROBE, 0, 0, null, 0, 0);
-            } catch (IOException unreachable) {
-              // An address this device cannot reach (IPv6 without IPv6 here); the others may.
+      channel.configureBlocking(false);
+      channel.register(selector, SelectionKey.OP_READ);
+      long lastPlain = 0;
+      while (System.currentTimeMillis() < deadline && !closed) {
+        long now = System.currentTimeMillis();
+        boolean hard = now - started >= PLAIN_MS;
+        if (peer != null) {
+          // Found: keep knocking on that one address until it answers too.
+          if (now - lastPlain >= 100) {
+            send(chosen, peer, PROBE);
+            lastPlain = now;
+          }
+        } else {
+          if (now - lastPlain >= 100) {
+            for (InetSocketAddress target : targets) send(channel, target, PROBE);
+            lastPlain = now;
+          }
+          if (hard && spread && extras.isEmpty()) {
+            android.util.Log.i("EmuGo-net", "opening " + EXTRA_SOCKETS + " sockets towards " + theirPublic);
+            for (int i = 0; i < EXTRA_SOCKETS; i++) {
+              try {
+                DatagramChannel extra = DatagramChannel.open();
+                extra.socket().bind(null);
+                extra.configureBlocking(false);
+                extra.register(selector, SelectionKey.OP_READ);
+                extras.add(extra);
+              } catch (IOException e) {
+                break; // out of sockets; the ones open will do
+              }
             }
           }
-        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-        try {
-          socket.receive(packet);
-        } catch (SocketTimeoutException e) {
-          continue;
+          if (!extras.isEmpty() && now >= nextKeepalive) {
+            // Each socket gets its own mapping in their router's direction; keep them open.
+            for (DatagramChannel extra : extras) send(extra, theirPublic, PROBE);
+            nextKeepalive = now + 1000;
+          }
+          if (hard && guess) {
+            if (ring == 1) android.util.Log.i("EmuGo-net", "guessing ports of " + theirPublic);
+            // Mobile routers often count up from the last port; nearby first, then anywhere.
+            int base = theirPublic.getPort();
+            for (int i = 0; i < 8; i++) {
+              int port = i % 2 == 0 ? base + (ring % 2 == 1 ? 1 : -1) * ((ring + 1) / 2)
+                                    : 1024 + random.nextInt(65536 - 1024);
+              if (i % 2 == 0) ring++;
+              if (port < 1024 || port > 65535) continue;
+              send(channel, new InetSocketAddress(theirPublic.getAddress(), port), PROBE);
+            }
+          }
         }
-        byte[] plain = open(packet);
-        if (plain == null) continue; // not ours
-        InetSocketAddress from = (InetSocketAddress) packet.getSocketAddress();
-        if (plain[0] == PROBE) {
-          send(from, PROBE_ACK, 0, 0, null, 0, 0);
-          if (peer == null) peer = from;
-          if (answered) break;
-        } else if (plain[0] == PROBE_ACK) {
-          peer = from;
-          answered = true;
-          // A last probe so the other side gets its answer too, then go.
-          send(from, PROBE, 0, 0, null, 0, 0);
-          break;
+        if (selector.select(10) == 0) continue;
+        for (SelectionKey selected : selector.selectedKeys()) {
+          DatagramChannel from = (DatagramChannel) selected.channel();
+          while (true) {
+            buffer.clear();
+            InetSocketAddress sender;
+            try {
+              sender = (InetSocketAddress) from.receive(buffer);
+            } catch (IOException e) {
+              break; // an ICMP error from a wrong guess; nothing to read
+            }
+            if (sender == null) break;
+            byte[] plain = open(buffer.array(), buffer.position());
+            if (plain == null) continue; // not ours
+            if (chosen == null) chosen = from;
+            if (from != chosen) continue;
+            if (plain[0] == PROBE) {
+              send(chosen, sender, PROBE_ACK);
+              if (peer == null) peer = sender;
+              if (answered) break;
+            } else if (plain[0] == PROBE_ACK) {
+              peer = sender;
+              answered = true;
+              // A last probe so the other side gets its answer too, then go.
+              send(chosen, sender, PROBE);
+            }
+          }
         }
+        selector.selectedKeys().clear();
+        if (answered) break;
       }
     } finally {
-      socket.setSoTimeout(0);
+      selector.close();
+      DatagramChannel keep = chosen != null ? chosen : channel;
+      for (DatagramChannel extra : extras)
+        if (extra != keep) extra.close();
+      if (keep != channel) channel.close();
+      channel = keep;
+      channel.configureBlocking(true);
     }
-    android.util.Log.i("EmuGo-net", "punched through to " + peer);
+    android.util.Log.i("EmuGo-net", "punched through to " + peer + (answered ? "" : " (one way)")
+        + " after " + (System.currentTimeMillis() - started) + " ms, "
+        + (chosen == null || extras.indexOf(chosen) < 0 ? "main socket" : "extra socket"));
     return peer != null;
   }
 
   // ---- Packets ----
 
+  private void send(DatagramChannel through, InetSocketAddress to, int type) {
+    try {
+      send(through, to, type, 0, 0, null, 0, 0);
+    } catch (IOException unreachable) {
+      // An address this device cannot reach (IPv6 without IPv6 here); the others may.
+    }
+  }
+
   private void send(InetSocketAddress to, int type, int seq, int ack, byte[] data, int offset,
       int length) throws IOException {
+    send(channel, to, type, seq, ack, data, offset, length);
+  }
+
+  private void send(DatagramChannel through, InetSocketAddress to, int type, int seq, int ack,
+      byte[] data, int offset, int length) throws IOException {
     ByteBuffer plain = ByteBuffer.allocate(9 + length);
     plain.put((byte) type).putInt(seq).putInt(ack);
     if (data != null) plain.put(data, offset, length);
@@ -234,20 +377,18 @@ final class UdpLink {
         throw new IOException(e);
       }
     }
-    byte[] packet = new byte[12 + sealed.length];
-    System.arraycopy(nonce, 0, packet, 0, 12);
-    System.arraycopy(sealed, 0, packet, 12, sealed.length);
-    socket.send(new DatagramPacket(packet, packet.length, to));
+    ByteBuffer packet = ByteBuffer.allocate(12 + sealed.length);
+    packet.put(nonce).put(sealed).flip();
+    through.send(packet, to);
   }
 
   /** The plain packet, or null for anything not sealed with this key. */
-  private byte[] open(DatagramPacket packet) {
-    if (packet.getLength() < 12 + 16 + 9) return null;
+  private byte[] open(byte[] data, int length) {
+    if (length < 12 + 16 + 9) return null;
     synchronized (opener) {
       try {
-        opener.init(Cipher.DECRYPT_MODE, key,
-            new GCMParameterSpec(128, packet.getData(), packet.getOffset(), 12));
-        return opener.doFinal(packet.getData(), packet.getOffset() + 12, packet.getLength() - 12);
+        opener.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, data, 0, 12));
+        return opener.doFinal(data, 12, length - 12);
       } catch (Exception e) {
         return null;
       }
@@ -279,15 +420,20 @@ final class UdpLink {
   }
 
   private void receive() {
-    byte[] buffer = new byte[2048];
+    ByteBuffer buffer = ByteBuffer.allocate(2048);
     try {
       while (!closed) {
-        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-        socket.receive(packet);
-        byte[] plain = open(packet);
+        buffer.clear();
+        InetSocketAddress sender;
+        try {
+          sender = (InetSocketAddress) channel.receive(buffer);
+        } catch (java.net.PortUnreachableException e) {
+          continue; // an ICMP error left over from punching
+        }
+        byte[] plain = open(buffer.array(), buffer.position());
         if (plain == null) continue;
         // The other side's address may change (a router re-mapping); follow authentic packets.
-        peer = (InetSocketAddress) packet.getSocketAddress();
+        peer = sender;
         ByteBuffer data = ByteBuffer.wrap(plain);
         int type = data.get();
         int seq = data.getInt();
@@ -479,7 +625,10 @@ final class UdpLink {
         if (last != null) send(last, CLOSE, 0, 0, null, 0, 0);
       } catch (IOException ignored) {
       }
-      socket.close();
+      try {
+        channel.close();
+      } catch (IOException ignored) {
+      }
     }, "EmuGo-udp-close").start();
     synchronized (window) {
       window.notifyAll();
