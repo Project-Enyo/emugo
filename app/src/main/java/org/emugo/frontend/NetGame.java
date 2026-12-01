@@ -81,6 +81,18 @@ final class NetGame {
         || "gba".equals(system);
   }
 
+  /**
+   * GBA games whose waiting link screen opens the link menu by itself. Only games checked on
+   * the link probe: others hold the port the same way while simply being played (Pokemon
+   * Emerald in its overworld), so they keep the menu's Play together instead.
+   */
+  private static final java.util.Set<String> LINK_MENU_ON_REQUEST = new java.util.HashSet<>(
+      java.util.Arrays.asList("AMKE", "AMKP", "AMKJ")); // Mario Kart: Super Circuit
+
+  static boolean linkMenuOnRequest(String gameCode) {
+    return LINK_MENU_ON_REQUEST.contains(gameCode);
+  }
+
   static boolean linkSystem(String system, String core) {
     return ("gb".equals(system) || "gbc".equals(system)) && "gambatte".equals(core)
         || "gba".equals(system) && GBA_LINK_CORE.equals(core);

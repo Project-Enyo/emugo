@@ -24,7 +24,7 @@ import java.util.Map;
  * the session up from {@link #current}.
  */
 final class NetSession {
-  static final int PROTOCOL = 6;
+  static final int PROTOCOL = 7;
 
   // Message types.
   static final int HELLO = 1;        // guest: protocol, player name
@@ -52,6 +52,9 @@ final class NetSession {
   static final int GAME_ACK = 23;    // guest: bytes of the game received so far
   static final int NETPACKET = 24;   // a packet of the core's own link (gpSP), both ways
   static final int AUDIO_LATENCY = 25; // ms from a frame's sound to the sender's speaker
+  static final int GUEST_ROM = 26;   // guest: a piece of its own GBA cartridge (two-GBA sessions)
+  static final int GUEST_CART = 27;  // guest: its cartridge (own game or the host's) and its save
+  static final int GUEST_STATE = 28; // guest: its running game, to continue from (two-GBA sessions)
 
   // Game sending: the host stays at most this far ahead of what the guest confirmed, so its
   // progress is the guest's and pings are not stuck behind megabytes of queued game data.

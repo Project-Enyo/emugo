@@ -98,8 +98,26 @@ public final class CoreActivity extends Activity {
    * device (dualLocal) both sit side by side for two controllers.
    */
   private boolean dualGba, dualLocal;
+  /**
+   * A GBA game played alone, on the two-GBA core's solo mode: it notices a game waiting on its
+   * link screen, and a session can carry the running game over.
+   */
+  private boolean soloGba;
+  /** A game waiting for a link cable opened the link menu; it plays on underneath. */
+  private boolean linkMenuShown;
+  /** Runs once the running game's state is written for a link session to carry it over. */
+  private Runnable afterCarryState;
+  /** The game's last link request: 1 for a GBA with its own cartridge, 2 for one without. */
+  private int linkRequestKind;
+  private static final int LINK_CARTRIDGE = 1, LINK_NO_CARTRIDGE = 2;
   /** Chosen in Play together: player 2's GBA starts without a cartridge (single-pak games). */
   private boolean singlePakChoice;
+  /**
+   * A two-GBA guest's own save: it goes into the guest's GBA and is written back to this stem in
+   * ROMs/emugo/saves, the guest's only save that is ever written. Null: nothing is kept.
+   */
+  private String ownSaveStem;
+  private FileOutputStream guestRom;
   /** A link cable session (Game Boy): each device runs its own game. */
   private boolean link;
   /**
@@ -216,6 +234,8 @@ public final class CoreActivity extends Activity {
     }
     dualGba = NetGame.DUAL_GBA_CORE.equals(getIntent().getStringExtra("core"));
     dualLocal = dualGba && getIntent().getBooleanExtra("dualLocal", false);
+    soloGba = "gba".equals(system) && !dualGba && !guest && !relaunchedHost;
+    ownSaveStem = dualGba ? getIntent().getStringExtra("dualOwnSaveStem") : null;
     link = guest && getIntent().getBooleanExtra("netLink", false);
     scratch = guest && !(link && getIntent().getBooleanExtra("netOwnGame", false))
         || relaunchedHost && !dualGba;
@@ -277,6 +297,13 @@ public final class CoreActivity extends Activity {
       saves.mkdirs();
       if (guest || dualGba) autoStates = false; // a session starts from the host's power-on
       if (!autoStates) new File(work, "state.sav").delete();
+      if (soloGba) {
+        // Continuing alone after a link session: the session's state, not the older resume one.
+        if (getIntent().getBooleanExtra("soloCarried", false))
+          new File(work, "state.sav").delete();
+        else
+          new File(work, "dualgba_solo.st").delete();
+      }
       // The restarted host loads its save but writes nothing back: the two-Game-Boy core keeps
       // save memory differently and must not touch the real one.
       if (!scratch || relaunchedHost) restoreSave();
@@ -284,7 +311,8 @@ public final class CoreActivity extends Activity {
       String sessionCore = getIntent().getStringExtra("corePath");
       try {
         // A guest runs exactly the host's core build.
-        core = sessionCore != null ? new File(sessionCore) : downloadCore(coreName);
+        core = sessionCore != null ? new File(sessionCore)
+            : downloadCore(soloGba ? NetGame.DUAL_GBA_CORE : coreName);
       } catch (IOException e) {
         throw new CoreFailure(e.getMessage());
       }
@@ -300,6 +328,29 @@ public final class CoreActivity extends Activity {
       if (guest) applyHostSetup();
       else prepareBios();
       if (dualGba) dualGbaOptions();
+      if (soloGba) {
+        setOption("emugo_dualgba_mode", "solo");
+        // Known games ask the moment their link screen opens.
+        setOption("emugo_dualgba_probe",
+            NetGame.linkMenuOnRequest(gbaGameCode()) ? "fast" : "slow");
+        setOption("emugo_dualgba_intro", library.get("bootIntros", true) ? "on" : "off");
+      }
+      if (dualLocal) {
+        android.view.Display other = DeviceDisplays.secondary(
+            (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE));
+        if (other != null) {
+          splitScreens = true;
+          main.post(() -> {
+            if (isFinishing()) return;
+            secondPicture = SecondScreenPicture.show(this, other);
+            if (secondPicture == null) {
+              // The second screen would not take it: both side by side here after all.
+              splitScreens = false;
+              if (frame != null && frame.coreAspect > 0) frame.coreAspect *= 2;
+            }
+          });
+        }
+      }
       try {
         prepareAssets();
       } catch (IOException e) {
@@ -763,8 +814,26 @@ public final class CoreActivity extends Activity {
   }
   /** Called by the core thread; pixels is reused by the host and only valid during the call. */
   void onFrame(int[] pixels, int width, int height) {
+    if (splitScreens && width % 2 == 0) {
+      // Two GBAs side by side: player 1 here, player 2 on the second screen.
+      int half = width / 2;
+      if (leftHalf.length < half * height) leftHalf = new int[half * height];
+      for (int y = 0; y < height; y++)
+        System.arraycopy(pixels, y * width, leftHalf, y * half, half);
+      frame.update(leftHalf, half, height);
+      SecondScreenPicture picture = secondPicture;
+      if (picture != null) picture.update(pixels, half, width, half, height);
+      return;
+    }
     frame.update(pixels, width, height);
   }
+  /**
+   * Two GBAs on a dual-screen device: one per screen, like a DS. The core still draws them side
+   * by side; onFrame splits the picture.
+   */
+  private volatile boolean splitScreens;
+  private volatile SecondScreenPicture secondPicture;
+  private int[] leftHalf = new int[0];
   /** Called by the core thread when the game changes a player's rumble motors (0..0xffff). */
   void onRumble(int port, int strong, int weak) {
     // In network play only this device's own player rumbles here.
@@ -1009,7 +1078,7 @@ public final class CoreActivity extends Activity {
   /** Called by the core thread with the core's display aspect ratio (0 when unknown). */
   void onGeometry(float aspect) {
     if (frame != null)
-      frame.coreAspect = aspect;
+      frame.coreAspect = splitScreens ? aspect / 2 : aspect;
   }
   /** Called by the core thread whenever save RAM was written to the work folder. */
   void onSaveWritten() {
@@ -1031,8 +1100,11 @@ public final class CoreActivity extends Activity {
    * automatic state. Battery files use the ROM's file name, like RetroArch.
    */
   private synchronized void syncSave(boolean includeState) {
-    if (work == null || library.root == null || scratch)
+    if (work == null || library.root == null) return;
+    if (scratch) {
+      if (ownSaveStem != null && guest) syncOwnSave();
       return;
+    }
     try {
       Uri dir = library.ensureEmugo();
       Uri saves = library.findChild(dir, "saves");
@@ -1060,6 +1132,27 @@ public final class CoreActivity extends Activity {
       if (info != null && info.ownSaves)
         syncTree(this.saves, folder(saves, saveStem != null ? saveStem : safeTitle()));
     } catch (Exception ignored) {
+    }
+  }
+  /** A two-GBA guest: its GBA's save goes back to its own save file, nothing else is kept. */
+  private void syncOwnSave() {
+    File source = new File(work, "save.srm");
+    if (!source.exists() || source.length() == 0) return;
+    try {
+      Uri dir = library.ensureEmugo();
+      Uri saves = folder(dir, "saves");
+      Uri out = library.findChild(saves, ownSaveStem + ".srm");
+      if (out == null && library.findChild(saves, ownSaveStem + ".sav") != null)
+        out = library.findChild(saves, ownSaveStem + ".sav");
+      if (out == null)
+        out = android.provider.DocumentsContract.createDocument(
+            getContentResolver(), saves, "application/octet-stream", ownSaveStem + ".srm");
+      try (InputStream in = new FileInputStream(source);
+          OutputStream stream = getContentResolver().openOutputStream(out, "wt")) {
+        copy(in, stream);
+      }
+    } catch (Exception e) {
+      android.util.Log.w("EmuGo-net", "own save not written: " + e);
     }
   }
   // Files the core wrote itself, by path, with the modification time last copied to the ROMs
@@ -1151,6 +1244,12 @@ public final class CoreActivity extends Activity {
     }
     switch (kind) {
       case SAVE_SLOT: {
+        Runnable carry = afterCarryState;
+        if (carry != null) {
+          afterCarryState = null;
+          carry.run();
+          return;
+        }
         int slot = savingSlot;
         Bitmap shot = savingShot;
         savingShot = null;
@@ -1199,16 +1298,23 @@ public final class CoreActivity extends Activity {
     }
   }
   private void menu() {
+    menu(true);
+  }
+
+  /** The pause menu; with pause false the game plays on underneath, music and all. */
+  private void menu(boolean pause) {
     if (menuShown)
       return;
     menuShown = true;
-    setPaused(true);
+    linkMenuShown = false;
+    if (pause) setPaused(true);
     preparePauseArtwork();
     pauseMenu = new PocketDialog.Builder(this)
         .nearTop()
         .keepOpenOnItemClick()
         .setOnCancelListener(d -> {
           menuShown = false;
+          linkMenuShown = false;
           pauseMenu = null;
           pauseDialog = null;
           pauseBack = null;
@@ -1226,10 +1332,16 @@ public final class CoreActivity extends Activity {
     pauseMenu = null;
     pauseBack = null;
     menuShown = false;
+    linkMenuShown = false;
     if (dialog != null) dialog.dismiss();
     if (resume) setPaused(false);
   }
   private void showGameMenu() {
+    if (linkMenuShown) {
+      // From the link menu into the full menu: now the game pauses, as for any menu.
+      linkMenuShown = false;
+      setPaused(true);
+    }
     pauseBack = () -> closePauseMenu(true);
     java.util.List<Integer> list = new ArrayList<>();
     list.add(R.string.resume_game);
@@ -1669,28 +1781,104 @@ public final class CoreActivity extends Activity {
   }
 
   private void showPlayTogetherMenu() {
-    pauseBack = this::showGameMenu;
+    boolean fromGame = linkMenuShown;
+    // Opened by the game itself: back means not now, and the game never stopped.
+    pauseBack = fromGame ? () -> closePauseMenu(true) : this::showGameMenu;
     boolean cable = "gba".equals(system) && !NetGame.gbaWirelessOnly(loadedRom);
     java.util.List<String> rows = new java.util.ArrayList<>(java.util.Arrays.asList(
         labels(R.string.nearby_wifi_direct, R.string.online_with_a_code)));
+    // A friend hosts: this game is saved and the join screen opens, own game and save ready.
+    int joinRow = soloGba ? rows.size() : -1;
+    if (soloGba) rows.add(getString(R.string.join_a_friend));
+    int pairRow = cable ? rows.size() : -1;
+    int singlePakRow = -1;
     if (cable) {
       rows.add(getString(R.string.on_this_device));
       // Single-pak games send themselves to a GBA without a cartridge: that needs the BIOS.
-      if (hasGbaBios())
+      if (hasGbaBios()) {
+        singlePakRow = rows.size();
         rows.add(getString(R.string.player_two_without_cartridge) + ": "
             + getString(singlePakChoice ? R.string.on : R.string.off));
+      }
     }
-    pauseMenu.replacePage(getString(R.string.play_together),
-        getString(cable ? R.string.play_together_gba_detail : R.string.play_together_detail),
+    int notNowRow = fromGame ? rows.size() : -1;
+    if (fromGame) rows.add(getString(R.string.not_now));
+    int singlePak = singlePakRow, notNow = notNowRow;
+    pauseMenu.replacePage(getString(fromGame ? R.string.link_cable : R.string.play_together),
+        fromGame ? getString(R.string.link_request_detail, gameTitle)
+            : getString(cable ? R.string.play_together_gba_detail : R.string.play_together_detail),
         rows.toArray(new String[0]), -1, (d, w) -> {
           if (w == 0) startHosting();
           else if (w == 1) startOnlineHosting();
-          else if (w == 2) restartForPair();
-          else {
+          else if (w == joinRow) joinFriend();
+          else if (w == pairRow) restartForPair();
+          else if (w == singlePak) {
             singlePakChoice = !singlePakChoice;
             showPlayTogetherMenu();
+          } else if (w == notNow) {
+            closePauseMenu(true);
           }
         });
+  }
+
+  /** Called by the core thread: the game waits on its link screen for another GBA. */
+  @SuppressWarnings("unused")
+  void onLinkRequest(int kind) {
+    String code = gbaGameCode();
+    android.util.Log.i("EmuGo-link", "the game " + code + " is waiting for a link cable ("
+        + (kind == LINK_NO_CARTRIDGE ? "to send itself to a GBA without a cartridge"
+                                     : "for a GBA with its own cartridge") + ")");
+    if (!NetGame.linkMenuOnRequest(code)) return;
+    main.post(() -> {
+      if (isFinishing() || menuShown || net != null || !soloGba || rewindOpen) return;
+      linkRequestKind = kind;
+      // Single-pak: player 2's GBA starts without a cartridge and is sent the game.
+      singlePakChoice = kind == LINK_NO_CARTRIDGE && hasGbaBios();
+      menu(false);
+      linkMenuShown = true;
+      showPlayTogetherMenu();
+    });
+  }
+
+  /** The four letters at 0xAC of a GBA cartridge's header, such as AMKP. */
+  private String gbaGameCode() {
+    File rom = loadedRom;
+    if (rom == null) return "";
+    try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(rom, "r")) {
+      byte[] code = new byte[4];
+      in.seek(0xAC);
+      in.readFully(code);
+      return new String(code, java.nio.charset.StandardCharsets.US_ASCII);
+    } catch (IOException e) {
+      return "";
+    }
+  }
+
+  /** Saves this game and opens Home's join screen; the friend's session takes it from there. */
+  private void joinFriend() {
+    closePauseMenu(false);
+    setPaused(true);
+    File state = new File(getFilesDir(), "run/join.state");
+    state.delete();
+    NetJoin.carriedState = null;
+    afterCarryState = () -> {
+      nativeSetVariable("emugo_dualgba_carry", "now");
+      NetJoin.carriedGameUri = getIntent().getStringExtra("uri");
+      NetJoin.carriedState = state.length() > 0 ? state : null;
+      openJoinScreen();
+    };
+    nativeSetVariable("emugo_dualgba_carry", "entry");
+    nativeCommand(SAVE_SLOT, state.getAbsolutePath(), 0);
+  }
+
+  private void openJoinScreen() {
+    nativeFlush();
+    nativeStop();
+    Intent home = new Intent(this, MainActivity.class)
+                      .putExtra(MainActivity.EXTRA_JOIN_GAME, true)
+                      .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    startActivity(home, ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
+    finish();
   }
 
   private boolean hasGbaBios() {
@@ -1703,6 +1891,7 @@ public final class CoreActivity extends Activity {
 
   /** The two-GBA core's settings for this device: whose system, the cartridges, the clock. */
   private void dualGbaOptions() {
+    setOption("emugo_dualgba_mode", "linked");
     setOption("emugo_dualgba_player", guest ? "2" : "1");
     setOption("emugo_dualgba_view", dualLocal ? "both" : "own");
     if (!guest) {
@@ -1712,27 +1901,188 @@ public final class CoreActivity extends Activity {
       setOption("emugo_dualgba_clock", String.valueOf(System.currentTimeMillis() / 1000));
       setOption("emugo_dualgba_intro", library.get("bootIntros", true) ? "on" : "off");
     }
-    // Player 2 starts without a save; only the host's own save is the real one.
+    // The other player's save and cartridge arrive from the guest, if it brings its own; nothing
+    // of an earlier guest's stays behind.
     new File(work, "dualgba_other.sav").delete();
+    new File(work, "dualgba_state2.st").delete();
+    if (!getIntent().getBooleanExtra("dualCarried", false))
+      new File(work, "dualgba_state1.st").delete();
+    if (!guest) {
+      new File(work, "dualgba_rom2.gba").delete();
+      new File(work, "dualgba_rom2.gba.part").delete();
+    }
+    if (!guest) return;
+    String rom2 = getIntent().getStringExtra("dualRom2Uri");
+    if (rom2 != null) {
+      // This device's own, different cartridge for its GBA; the host has received a copy.
+      try (InputStream in = getContentResolver().openInputStream(Uri.parse(rom2));
+          OutputStream out = new FileOutputStream(new File(work, "dualgba_rom2.gba"))) {
+        if (in != null) copy(in, out);
+      } catch (IOException e) {
+        android.util.Log.w("EmuGo-net", "own cartridge unreadable: " + e);
+      }
+      setOption("emugo_dualgba_rom2", "file");
+    }
+    if (ownSaveStem != null) restoreOwnSave();
+  }
+
+  /** The guest's own save as its GBA's save RAM, so the scratch folder never starts empty. */
+  private void restoreOwnSave() {
+    try {
+      Uri dir = library.findChild(library.ensureEmugo(), "saves");
+      Uri source = library.findChild(dir, ownSaveStem + ".srm");
+      if (source == null) source = library.findChild(dir, ownSaveStem + ".sav");
+      if (source == null) return;
+      try (InputStream in = getContentResolver().openInputStream(source);
+          OutputStream out = new FileOutputStream(new File(work, "save.srm"))) {
+        copy(in, out);
+      }
+    } catch (Exception e) {
+      android.util.Log.w("EmuGo-net", "own save unreadable: " + e);
+    }
+  }
+
+  /** Host: the guest's cartridge, in 1 MB pieces, then what it is and the guest's save. */
+  private void receiveGuestRom(byte[] piece) {
+    try {
+      if (guestRom == null)
+        guestRom = new FileOutputStream(new File(work, "dualgba_rom2.gba.part"));
+      guestRom.write(piece);
+    } catch (IOException e) {
+      android.util.Log.w("EmuGo-net", "guest cartridge: " + e);
+    }
+  }
+
+  private void receiveGuestCart(byte[] payload) throws IOException {
+    java.io.DataInputStream in =
+        new java.io.DataInputStream(new java.io.ByteArrayInputStream(payload));
+    boolean ownGame = in.readBoolean();
+    String md5 = in.readUTF();
+    byte[] save = new byte[Math.max(0, Math.min(in.readInt(), 1 << 20))];
+    in.readFully(save);
+    if (guestRom != null) {
+      guestRom.close();
+      guestRom = null;
+    }
+    File part = new File(work, "dualgba_rom2.gba.part");
+    File rom2 = new File(work, "dualgba_rom2.gba");
+    if (ownGame && part.exists() && md5.equals(NetGame.md5(new FileInputStream(part)))
+        && part.renameTo(rom2)) {
+      setOption("emugo_dualgba_rom2", "file");
+    } else {
+      part.delete();
+      if (!"none".equals(coreOptions.get("emugo_dualgba_rom2")))
+        setOption("emugo_dualgba_rom2", "same");
+    }
+    File other = new File(work, "dualgba_other.sav");
+    if (save.length > 0) {
+      try (OutputStream out = new FileOutputStream(other)) {
+        out.write(save);
+      }
+    } else {
+      other.delete();
+    }
+    android.util.Log.i("EmuGo-net", "guest cartridge: " + (ownGame ? "its own game" : "this game")
+        + ", save " + save.length + " bytes");
   }
 
   /** Two players on this device: both GBAs side by side, the second controller is player 2. */
   private void restartForPair() {
-    Intent restart = new Intent(getIntent())
-                         .putExtra("core", NetGame.DUAL_GBA_CORE)
-                         .putExtra("dualLocal", true)
-                         .putExtra("dualSinglePak", singlePakChoice);
-    restartWith(restart);
+    carryRunningGame(carried -> {
+      Intent restart = new Intent(getIntent())
+                           .putExtra("core", NetGame.DUAL_GBA_CORE)
+                           .putExtra("dualLocal", true)
+                           .putExtra("dualCarried", carried)
+                           .putExtra("dualSinglePak", singlePakChoice);
+      restartWith(restart);
+    });
+  }
+
+  /**
+   * A GBA game played alone goes into a link session as it is: its state becomes player 1's
+   * start in the two-GBA core's folder. Then restart runs, told whether that worked.
+   */
+  private void carryRunningGame(java.util.function.Consumer<Boolean> restart) {
+    if (!soloGba) {
+      restart.accept(false);
+      return;
+    }
+    File folder = new File(getFilesDir(),
+        "run/" + fileTitle.replaceAll("[^a-zA-Z0-9._-]", "_") + ".dualgba");
+    folder.mkdirs();
+    File state = new File(folder, "dualgba_state1.st");
+    state.delete();
+    afterCarryState = () -> {
+      nativeSetVariable("emugo_dualgba_carry", "now");
+      restart.accept(state.length() > 0);
+    };
+    // A game waiting on its link screen goes in as that screen opened, to see the cable.
+    nativeSetVariable("emugo_dualgba_carry", "entry");
+    nativeCommand(SAVE_SLOT, state.getAbsolutePath(), 0);
   }
 
   /** Back to one GBA with the system's usual core. */
   private void restartAlone() {
+    continueAlone(0, soloIntent(getIntent().getStringExtra("uri"), gameTitle, fileTitle, saveStem));
+  }
+
+  /** A game of this device's library alone, as Home starts it. */
+  private Intent soloIntent(String uri, String title, String file, String stem) {
     Library.SystemInfo systemInfo = Library.system(system);
-    Intent restart = new Intent(getIntent())
-                         .putExtra("core", systemInfo != null ? systemInfo.core : "mgba");
-    restart.removeExtra("dualLocal");
-    restart.removeExtra("dualSinglePak");
-    restartWith(restart);
+    return new Intent(this, CoreActivity.class)
+        .putExtra("uri", uri)
+        .putExtra("core", systemInfo != null ? systemInfo.core : "mgba")
+        .putExtra("system", system)
+        .putExtra("systemName", getIntent().getStringExtra("systemName"))
+        .putExtra("title", title)
+        .putExtra("fileTitle", file)
+        .putExtra("saveStem", stem);
+  }
+
+  /**
+   * After two linked GBAs: player (0 or 1) plays on alone from where the session left its
+   * system, save included, in the game that solo intent starts.
+   */
+  private void continueAlone(int player, Intent solo) {
+    File container = new File(work, "dualgba_end.st");
+    container.delete();
+    String file = solo.getStringExtra("fileTitle");
+    File folder = new File(getFilesDir(),
+        "run/" + (file == null ? "game" : file).replaceAll("[^a-zA-Z0-9._-]", "_"));
+    afterCarryState = () -> {
+      boolean ok = extractPlayerState(container, player, new File(folder, "dualgba_solo.st"));
+      container.delete();
+      restartWith(solo.putExtra("soloCarried", ok));
+    };
+    nativeCommand(SAVE_SLOT, container.getAbsolutePath(), 0);
+  }
+
+  /** The two-GBA state is [frame][length, state] for each system; one system's goes to out. */
+  private static boolean extractPlayerState(File container, int player, File out) {
+    try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(container, "r")) {
+      long at = 4;
+      for (int i = 0; ; i++) {
+        in.seek(at);
+        byte[] word = new byte[4];
+        in.readFully(word);
+        long length = (word[0] & 0xffL) | (word[1] & 0xffL) << 8 | (word[2] & 0xffL) << 16
+            | (word[3] & 0xffL) << 24;
+        if (length <= 0 || at + 4 + length > in.length()) return false;
+        if (i == player) {
+          byte[] state = new byte[(int) length];
+          in.readFully(state);
+          out.getParentFile().mkdirs();
+          try (OutputStream o = new FileOutputStream(out)) {
+            o.write(state);
+          }
+          return true;
+        }
+        at += 4 + length;
+      }
+    } catch (IOException e) {
+      android.util.Log.w("EmuGo-net", "linked state unreadable: " + e);
+      return false;
+    }
   }
 
   private void restartWith(Intent restart) {
@@ -1953,7 +2303,10 @@ public final class CoreActivity extends Activity {
       wifi.stop();
       wifi = null;
     }
-    if (pauseMenu != null) showGameMenu();
+    if (pauseMenu != null) {
+      if (linkMenuShown) showPlayTogetherMenu();
+      else showGameMenu();
+    }
   }
 
   private void closeServer() {
@@ -2038,6 +2391,21 @@ public final class CoreActivity extends Activity {
             break;
           case NetSession.SEND_GAME:
             if (!guest && netGame.canSend) sendGame(session);
+            break;
+          case NetSession.GUEST_ROM:
+            if (!guest && dualGba) receiveGuestRom(payload);
+            break;
+          case NetSession.GUEST_CART:
+            if (!guest && dualGba) receiveGuestCart(payload);
+            break;
+          case NetSession.GUEST_STATE:
+            // The guest's game continues where it was, as player 2's system.
+            if (!guest && dualGba) {
+              try (OutputStream out = new FileOutputStream(new File(work, "dualgba_state2.st"))) {
+                out.write(payload);
+              }
+              android.util.Log.i("EmuGo-net", "guest continues its running game");
+            }
             break;
           case NetSession.GAME_ACK:
             if (!guest) showSendProgress(session, session.acked());
@@ -2379,12 +2747,26 @@ public final class CoreActivity extends Activity {
                        session.peerName),
           null, null);
     }
-    if (guest && scratch) {
+    long goodbye = wasPlaying && !"left".equals(reason) ? 2500 : 0;
+    String soloUri = getIntent().getStringExtra("soloUri");
+    if (dualGba && !guest) {
+      // Two linked GBAs: each player plays on alone from where the session left their system.
+      main.postDelayed(() -> {
+        if (!isFinishing()) restartAlone();
+      }, goodbye);
+    } else if (dualGba && soloUri != null) {
+      main.postDelayed(() -> {
+        if (!isFinishing())
+          continueAlone(1, soloIntent(soloUri, getIntent().getStringExtra("soloTitle"),
+              getIntent().getStringExtra("soloFileTitle"),
+              getIntent().getStringExtra("soloSaveStem")));
+      }, goodbye);
+    } else if (guest && scratch) {
       main.postDelayed(() -> {
         closePauseMenu(false);
         setPaused(true);
         nativeStop();
-      }, wasPlaying && !"left".equals(reason) ? 2500 : 0);
+      }, goodbye);
     } else if (pauseMenu != null) {
       showGameMenu();
     } else if (paused) {
@@ -2414,6 +2796,10 @@ public final class CoreActivity extends Activity {
    * Direct group carry over to the new game, which sends the guest its setup.
    */
   private void restartForLink(NetSession session, String linkCore) {
+    carryRunningGame(carried -> restartForLink(session, linkCore, carried));
+  }
+
+  private void restartForLink(NetSession session, String linkCore, boolean carried) {
     NetSession.current = session;
     handedWifi = wifi;
     wifi = null;
@@ -2422,6 +2808,7 @@ public final class CoreActivity extends Activity {
     Intent restart = new Intent(getIntent())
                          .putExtra("core", linkCore)
                          .putExtra("netHost", true)
+                         .putExtra("dualCarried", carried)
                          .putExtra("dualSinglePak", singlePakChoice);
     restart.removeExtra("dualLocal");
     closePauseMenu(false);
@@ -2866,6 +3253,9 @@ public final class CoreActivity extends Activity {
   @Override
   protected void onDestroy() {
     closePauseArtwork();
+    SecondScreenPicture picture = secondPicture;
+    secondPicture = null;
+    if (picture != null) picture.dismiss();
     NetSession session = net;
     if (session != null) session.leave();
     net = null;

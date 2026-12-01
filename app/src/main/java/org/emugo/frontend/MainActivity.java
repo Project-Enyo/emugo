@@ -260,6 +260,11 @@ public class MainActivity extends Activity {
    * its sign-in page.
    */
   private void handleUpdateIntent(Intent intent) {
+    // A game waiting for a link cable sent its player here to join a friend's session.
+    if (intent != null && intent.getBooleanExtra(EXTRA_JOIN_GAME, false)) {
+      intent.removeExtra(EXTRA_JOIN_GAME);
+      joinGame();
+    }
     if (intent != null && intent.getBooleanExtra(UpdateChecker.EXTRA_SHOW_UPDATE, false)) {
       intent.removeExtra(UpdateChecker.EXTRA_SHOW_UPDATE);
       UpdateChecker.check(this, true);
@@ -673,6 +678,8 @@ public class MainActivity extends Activity {
     return row;
   }
   // ---- Join a game (network play over Wi-Fi Direct) ----
+  /** Opens the join screen right away: a running game's link menu chose Join a friend. */
+  static final String EXTRA_JOIN_GAME = "org.emugo.frontend.JOIN_GAME";
   private NetJoin joining;
   private void joinGame() {
     if (!NetJoin.permitted(this)) {
@@ -727,6 +734,25 @@ public class MainActivity extends Activity {
     public void closed() {
       joining = null;
       if (screen == Screen.JOIN) home();
+    }
+
+    @Override
+    public void showChoice(String heading, String text, java.util.List<String> labels,
+        java.util.function.IntConsumer chosen) {
+      screen = Screen.JOIN;
+      body.removeAllViews();
+      title(heading);
+      if (text != null && !text.isEmpty()) message(text);
+      View first = null;
+      for (int index = 0; index < labels.size(); index++) {
+        int choice = index;
+        View row = row(labels.get(index), "", () -> chosen.accept(choice));
+        if (first == null) first = row;
+      }
+      row(R.string.cancel, "", () -> {
+        if (joining != null) joining.cancel();
+      });
+      if (first != null) first.requestFocus();
     }
   };
   // ---- Entering an online play code ----

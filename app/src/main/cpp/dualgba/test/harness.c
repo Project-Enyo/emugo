@@ -37,9 +37,23 @@ static bool env(unsigned cmd, void* data) {
 		if (!strcmp(var->key, "emugo_dualgba_rom2")) { var->value = rom2; return true; }
 		if (!strcmp(var->key, "emugo_dualgba_intro")) { var->value = "off"; return true; }
 		if (!strcmp(var->key, "emugo_dualgba_view")) { var->value = view; return true; }
+		if (!strcmp(var->key, "emugo_dualgba_carry") && getenv("DUALGBA_CARRY")) {
+			var->value = getenv("DUALGBA_CARRY");
+			return true;
+		}
+		if (!strcmp(var->key, "emugo_dualgba_probe") && getenv("DUALGBA_PROBE")) {
+			var->value = getenv("DUALGBA_PROBE");
+			return true;
+		}
+		if (!strcmp(var->key, "emugo_dualgba_mode") && getenv("DUALGBA_MODE")) {
+			var->value = getenv("DUALGBA_MODE");
+			return true;
+		}
 		return false;
 	}
-	return cmd == RETRO_ENVIRONMENT_SET_VARIABLES;
+	if (cmd == (RETRO_ENVIRONMENT_PRIVATE | 0x4C4B)) return true; /* link request, logged by the core */
+	return cmd == RETRO_ENVIRONMENT_SET_VARIABLES || cmd == RETRO_ENVIRONMENT_SET_MEMORY_MAPS
+	    || cmd == RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS;
 }
 static void video(const void* d, unsigned w, unsigned h, size_t p) {
 	(void) p;
@@ -92,6 +106,39 @@ int main(int argc, char** argv) {
 	retro_set_input_state(input);
 	struct retro_game_info game = { argv[1], NULL, 0, NULL };
 	if (!retro_load_game(&game)) { fprintf(stderr, "load failed\n"); return 1; }
+	if (getenv("DUALGBA_SAVE")) {
+		/* As a frontend does: the battery save into save RAM after loading. */
+		FILE* in = fopen(getenv("DUALGBA_SAVE"), "rb");
+		if (in) {
+			fread(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM), 1,
+			      retro_get_memory_size(RETRO_MEMORY_SAVE_RAM), in);
+			fclose(in);
+		}
+	}
+	if (getenv("DUALGBA_LOAD_STATE")) {
+		FILE* in = fopen(getenv("DUALGBA_LOAD_STATE"), "rb");
+		if (in) {
+			static char buffer[4 << 20];
+			size_t n = fread(buffer, 1, sizeof(buffer), in);
+			fclose(in);
+			/* Saves go in on the first frame, then the state on top; a session guest loads
+			 * the host's state before running any frame (DUALGBA_STATE_FIRST). */
+			if (!getenv("DUALGBA_STATE_FIRST")) retro_run();
+			/* A guest whose emulator ran a while before the host's state arrived. */
+			for (int i = getenv("DUALGBA_PRE_FRAMES") ? atoi(getenv("DUALGBA_PRE_FRAMES")) : 0; i > 0; i--)
+				retro_run();
+			if (!retro_unserialize(buffer, n)) fprintf(stderr, "state load failed\n");
+		}
+	}
+	/* A session host: its starting state, as the guest is sent it before either runs. */
+	if (getenv("DUALGBA_SAVE_START")) {
+		size_t size = retro_serialize_size();
+		void* start = malloc(size);
+		FILE* out = fopen(getenv("DUALGBA_SAVE_START"), "wb");
+		if (out && retro_serialize(start, size)) fwrite(start, 1, size, out);
+		if (out) fclose(out);
+		free(start);
+	}
 	srand(seed);
 	struct timespec a, b;
 	clock_gettime(CLOCK_MONOTONIC, &a);
@@ -137,5 +184,12 @@ int main(int argc, char** argv) {
 		return 1;
 	}
 	fprintf(stderr, "state %zu bytes, round trip ok\n", size);
+	if (getenv("DUALGBA_SAVE_STATE")) {
+		FILE* out = fopen(getenv("DUALGBA_SAVE_STATE"), "wb");
+		if (out) {
+			fwrite(state, 1, size, out);
+			fclose(out);
+		}
+	}
 	return 0;
 }

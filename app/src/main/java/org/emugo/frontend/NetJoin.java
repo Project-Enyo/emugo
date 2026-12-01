@@ -26,6 +26,10 @@ final class NetJoin {
 
     /** Joining ended without starting a game (cancelled or failed); back to Home. */
     void closed();
+
+    /** A choice to make before the game starts; chosen gets the index of the picked label. */
+    void showChoice(String title, String text, List<String> labels,
+        java.util.function.IntConsumer chosen);
   }
 
   static final int PERMISSION_REQUEST = 42;
@@ -185,6 +189,8 @@ final class NetJoin {
 
       @Override
       public void onFailed() {
+        // A join already given up or already playing has nothing to fall back to.
+        if (launched || !open) return;
         log("could not join the group");
         // Back to the list without this host; it may have stopped or restarted.
         Sounds.play(Sounds.Sound.CODE_ERROR);
@@ -232,7 +238,7 @@ final class NetJoin {
             activity.runOnUiThread(() -> {
               if (core != null) {
                 corePath = core.getAbsolutePath();
-                findGame();
+                chooseCartridge();
               } else {
                 log("fetching the host's core build " + game.coreMd5);
                 transferWork = BackgroundWork.begin();
@@ -266,7 +272,7 @@ final class NetJoin {
               file.setReadable(true, false);
               file.setWritable(false, false);
               corePath = file.getAbsolutePath();
-              findGame();
+              chooseCartridge();
             });
           }, "EmuGo-core").start();
           break;
@@ -324,6 +330,152 @@ final class NetJoin {
   };
 
   private String corePath;
+
+  // ---- Two linked GBAs: the guest's own cartridge and save ----
+  /** This device's cartridge for GBA 2 when it differs from the host's game, else null. */
+  private Library.Game cartridge;
+  /** The save that goes into GBA 2 and is written back here afterwards, or null for none. */
+  private String ownSaveStem;
+
+  /**
+   * In a two-GBA session the guest picks the cartridge in its own GBA: the host's game, its own
+   * copy of it, or another of its GBA games (Pokemon Sapphire against Ruby). Its save comes along,
+   * so trades and progress stick. Skipped when the host chose a GBA without a cartridge.
+   */
+  /**
+   * A running GBA game whose player chose Join a friend: its state continues as this device's
+   * system in the friend's session. Set by the game, used by the next join.
+   */
+  static String carriedGameUri;
+  static java.io.File carriedState;
+
+  private static void forgetCarried() {
+    if (carriedState != null) carriedState.delete();
+    carriedState = null;
+    carriedGameUri = null;
+  }
+
+  /** This device's own game in a two-GBA session, which it plays on alone afterwards. */
+  private Library.Game ownGame;
+
+  private void chooseCartridge() {
+    NetGame.Setup setup = NetGame.setup;
+    boolean singlePak = setup != null
+        && "none".equals(setup.options.get("emugo_dualgba_rom2"));
+    if (!NetGame.DUAL_GBA_CORE.equals(game.core) || singlePak) {
+      findGame();
+      return;
+    }
+    new Thread(() -> {
+      Library.Game same = game.findOwn(activity, library);
+      Library.SystemInfo gba = Library.system("gba");
+      List<Library.Game> own = gba == null ? new ArrayList<>() : library.games(gba);
+      activity.runOnUiThread(() -> {
+        if (!open) return;
+        List<Library.Game> picks = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        // First the host's game: this device's own copy when it has one, with its save.
+        picks.add(same);
+        labels.add(same != null ? same.title
+                                : activity.getString(R.string.cartridge_hosts_game, game.title));
+        for (Library.Game candidate : own) {
+          if (same != null && candidate.uri.equals(same.uri)) continue;
+          picks.add(candidate);
+          labels.add(candidate.title);
+        }
+        // The game this player came from is the first choice: it continues where it was.
+        for (int i = 1; i < picks.size(); i++) {
+          Library.Game candidate = picks.get(i);
+          if (candidate != null && candidate.uri.toString().equals(carriedGameUri)) {
+            picks.add(0, picks.remove(i));
+            labels.add(0, labels.remove(i));
+            break;
+          }
+        }
+        if (picks.size() == 1) {
+          // Nothing to choose: no game of this device's own, so the host's game it is.
+          sendCartridge(picks.get(0), same);
+          return;
+        }
+        screen.showChoice(activity.getString(R.string.cartridge_choice_title),
+            activity.getString(R.string.cartridge_choice_detail), labels,
+            index -> sendCartridge(picks.get(index), same));
+      });
+    }, "EmuGo-cartridges").start();
+  }
+
+  /** Sends the chosen cartridge (when it is another game) and its save, then fetches the host's. */
+  private void sendCartridge(Library.Game pick, Library.Game sameCopy) {
+    status(R.string.sending_your_game, pick == null ? game.title : pick.title);
+    new Thread(() -> {
+      try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
+        boolean sameGame = pick == null || pick == sameCopy
+            || game.md5.equals(NetGame.md5(activity, pick.uri));
+        byte[] save = pick == null ? new byte[0] : readOwnSave(pick.saveStem);
+        java.io.File carried = carriedState;
+        boolean carry = pick != null && carried != null && carried.length() > 0
+            && pick.uri.toString().equals(carriedGameUri);
+        String md5 = game.md5;
+        if (!sameGame) {
+          md5 = NetGame.md5(activity, pick.uri);
+          try (java.io.InputStream in = activity.getContentResolver().openInputStream(pick.uri)) {
+            if (in == null) throw new IOException("cannot read " + pick.title);
+            byte[] buffer = new byte[1 << 20];
+            int n;
+            long total = 0;
+            while ((n = in.read(buffer)) > 0) {
+              total += n;
+              if (total > 64L << 20) throw new IOException("not a GBA game: " + pick.title);
+              session.send(NetSession.GUEST_ROM, java.util.Arrays.copyOf(buffer, n));
+            }
+          }
+        }
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream out = new java.io.DataOutputStream(bytes);
+        out.writeBoolean(!sameGame);
+        out.writeUTF(md5);
+        out.writeInt(save.length);
+        out.write(save);
+        if (carry) {
+          try (java.io.InputStream in = new java.io.FileInputStream(carried)) {
+            session.send(NetSession.GUEST_STATE, NetSession.readAll(in));
+          }
+        }
+        session.send(NetSession.GUEST_CART, bytes.toByteArray());
+        log("cartridge: " + (pick == null ? "the host's" : pick.title) + ", save "
+            + save.length + " bytes" + (sameGame ? "" : ", game sent"));
+        Library.Game chosen = sameGame ? null : pick;
+        String stem = pick == null ? null : pick.saveStem;
+        activity.runOnUiThread(() -> {
+          cartridge = chosen;
+          ownSaveStem = stem;
+          ownGame = pick;
+          status(R.string.getting_ready, game.title);
+          findGame();
+        });
+      } catch (IOException e) {
+        log("cartridge failed: " + e.getMessage());
+        activity.runOnUiThread(() -> fail(R.string.could_not_connect));
+      }
+    }, "EmuGo-cartridge").start();
+  }
+
+  /** This device's battery save for a game, as EmuGo! keeps it (ROMs/emugo/saves), or none. */
+  private byte[] readOwnSave(String stem) {
+    if (stem == null) return new byte[0];
+    try {
+      android.net.Uri dir = library.findChild(library.ensureEmugo(), "saves");
+      android.net.Uri file = library.findChild(dir, stem + ".srm");
+      if (file == null) file = library.findChild(dir, stem + ".sav");
+      if (file == null) return new byte[0];
+      try (java.io.InputStream in = activity.getContentResolver().openInputStream(file)) {
+        byte[] data = in == null ? new byte[0] : NetSession.readAll(in);
+        return data.length <= 1 << 20 ? data : new byte[0];
+      }
+    } catch (Exception e) {
+      return new byte[0];
+    }
+  }
   private int shownPercent = -1;
 
   /** This device's own copy of the game, or the host's sent into memory. */
@@ -385,6 +537,16 @@ final class NetJoin {
                         .putExtra("netLink", game.link)
                         .putExtra("netOwnGame", !uri.equals("netplay:borrowed"))
                         .putExtra("netGuest", true);
+    if (cartridge != null) intent.putExtra("dualRom2Uri", cartridge.uri.toString());
+    if (ownSaveStem != null) intent.putExtra("dualOwnSaveStem", ownSaveStem);
+    if (ownGame != null) {
+      // Afterwards this player plays on alone with its own game, from where the session left it.
+      intent.putExtra("soloUri", ownGame.uri.toString())
+          .putExtra("soloTitle", ownGame.title)
+          .putExtra("soloFileTitle", ownGame.fileTitle)
+          .putExtra("soloSaveStem", ownGame.saveStem);
+    }
+    forgetCarried();
     Sounds.play(Sounds.Sound.LAUNCH);
     open = false;
     screen.closed(); // the launcher is back on Home when the game ends

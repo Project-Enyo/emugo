@@ -440,4 +440,12 @@
     <string name="play_alone_again">Wieder allein spielen</string>
     <string name="notice_mgba">Linkspiel mit zwei GBA</string>
     <string name="license_mpl">MPL 2.0</string>
+    <string name="link_cable">Linkkabel</string>
+    <string name="link_request_detail">%1$s wartet auf einen zweiten Game Boy Advance. Lade jemanden ein oder tritt bei: Dein Spiel geht von hier aus weiter.</string>
+    <string name="join_a_friend">Bei jemandem mitspielen</string>
+    <string name="not_now">Nicht jetzt</string>
+    <string name="cartridge_choice_title">Dein Modul</string>
+    <string name="cartridge_choice_detail">Wähle das Spiel in deinem GBA. Sein Spielstand kommt mit und wird danach auf diesem Gerät behalten, damit Tausch und Fortschritt bleiben.</string>
+    <string name="cartridge_hosts_game">%1$s (vom Host, ohne Spielstand)</string>
+    <string name="sending_your_game">Dein Spiel wird gesendet</string>
 </resources>

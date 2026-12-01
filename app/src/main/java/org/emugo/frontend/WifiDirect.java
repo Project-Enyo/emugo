@@ -224,8 +224,24 @@ final class WifiDirect {
     rediscover.run();
   }
 
+  /** The join in progress: done, and its give-up timer. */
+  private boolean[] joinFinished;
+  private Runnable joinTimeout;
+
+  /**
+   * Ends a join still in progress without telling its listener. A cancelled join's timer once
+   * fired 20 s later, in the middle of the next join's game, and tore its connection down.
+   */
+  private void abandonJoin() {
+    if (joinFinished != null) joinFinished[0] = true;
+    if (joinTimeout != null) main.removeCallbacks(joinTimeout);
+    joinFinished = null;
+    joinTimeout = null;
+  }
+
   /** Guest: joins the host's group and reports its address once connected. */
   void join(Offer offer, ConnectListener listener) {
+    abandonJoin();
     stopDiscovery();
     WifiP2pConfig config = new WifiP2pConfig.Builder()
                                .setNetworkName(offer.network)
@@ -255,6 +271,8 @@ final class WifiDirect {
     };
     context.registerReceiver(
         receiver, new IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION));
+    joinFinished = finished;
+    joinTimeout = timeout;
     connect(config, finished, timeout, 1);
     main.postDelayed(timeout, 20000);
   }
@@ -381,6 +399,7 @@ final class WifiDirect {
 
   /** Ends hosting or joining and leaves the group. */
   void stop() {
+    abandonJoin();
     stopDiscovery();
     unregister();
     manager.clearLocalServices(channel, IGNORE);

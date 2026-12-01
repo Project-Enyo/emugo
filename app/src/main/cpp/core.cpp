@@ -166,6 +166,9 @@ static unsigned netDelay = 2;
 static uint32_t netFrame = 0;
 static std::map<uint32_t, Input> netLocal, netRemote;  // remote guarded by netLock
 static jmethodID netInputMethod = nullptr, netWaitMethod = nullptr, netCheckMethod = nullptr;
+// EmuGo!'s own GBA core: the game is waiting for a link cable (RETRO_ENVIRONMENT_PRIVATE | 'LK').
+static const unsigned EMUGO_ENVIRONMENT_LINK_REQUEST = RETRO_ENVIRONMENT_PRIVATE | 0x4C4B;
+static jmethodID linkRequestMethod = nullptr;
 
 // ---- Hearing both games at the same moment ----
 // The side that starts first stays ahead, and each device's sound reaches its speaker after a
@@ -255,6 +258,15 @@ static bool environment(unsigned command, void* data) {
   switch (command) {
     case RETRO_ENVIRONMENT_GET_CAN_DUPE:
       *static_cast<bool*>(data) = true;
+      return true;
+    case EMUGO_ENVIRONMENT_LINK_REQUEST:
+      // Called from retro_run on the core thread.
+      if (coreEnv && activity && linkRequestMethod) {
+        // What the game waits for: 1 another GBA with its own cartridge, 2 a GBA without one.
+        jint kind = data ? static_cast<jint>(*static_cast<unsigned*>(data)) : 1;
+        coreEnv->CallVoidMethod(activity, linkRequestMethod, kind);
+        if (coreEnv->ExceptionCheck()) coreEnv->ExceptionClear();
+      }
       return true;
     case RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE:
       // Only the six callbacks are read: older cores end the struct there.
@@ -809,6 +821,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
   netWaitMethod = env->GetMethodID(cls, "onNetWait", "(Z)V");
   netCheckMethod = env->GetMethodID(cls, "onNetCheck", "(II)V");
   packetMethod = env->GetMethodID(cls, "onLinkPacket", "([B)V");
+  linkRequestMethod = env->GetMethodID(cls, "onLinkRequest", "(I)V");
   soundDelayMethod = env->GetMethodID(cls, "onSoundDelay", "(I)V");
   coreEnv = env;
   netpacketRole = 0;
