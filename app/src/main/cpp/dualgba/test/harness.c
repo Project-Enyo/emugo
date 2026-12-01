@@ -106,7 +106,18 @@ int main(int argc, char** argv) {
 			pressed[0] = rand() & 0x0FF9; /* d-pad, A, B, Start, L, R; no Select */
 			pressed[1] = rand() & 0x0FF9;
 		}
+		struct timespec t0, t1;
+		clock_gettime(CLOCK_MONOTONIC, &t0);
 		retro_run();
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		double frameMs = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+		static double sum, worst;
+		sum += frameMs;
+		if (frameMs > worst) worst = frameMs;
+		if (f % 300 == 0) {
+			fprintf(stderr, "frames %d-%d: %.2f ms average, %.2f ms worst\n", f - 299, f, sum / 300, worst);
+			sum = worst = 0;
+		}
 		if (dumpDir && f % every == 0) dump(dumpDir, f);
 		if (f % 300 == 0) {
 			unsigned long crc = crc32(0, retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM),

@@ -212,6 +212,7 @@ public final class CoreActivity extends Activity {
       for (int i = 0; i < 3; i++) main.postDelayed(net::ping, 150L * i);
       wifi = handedWifi;
       handedWifi = null;
+      if (wifi != null) wifi.sessionStarted();
     }
     dualGba = NetGame.DUAL_GBA_CORE.equals(getIntent().getStringExtra("core"));
     dualLocal = dualGba && getIntent().getBooleanExtra("dualLocal", false);
@@ -856,10 +857,29 @@ public final class CoreActivity extends Activity {
    */
   void onSoundDelay(int ms) {
     AudioTrack a = audio;
-    if (a == null || paused || ms <= 0) return;
+    if (a == null || paused || ms == 0) return;
     int rate = a.getSampleRate();
-    int frames = Math.min(rate * ms / 1000, a.getBufferCapacityInFrames() - audioTarget);
+    if (ms < 0) {
+      // Heard later than the other one: give back silence added before. The buffer shrinks;
+      // what is queued plays out and the game then writes that much later relative to it.
+      int frames = Math.min(alignFrames, rate * -ms / 1000);
+      if (frames <= 0) return;
+      int result = a.setBufferSizeInFrames(Math.max(audioBase, audioTarget - frames));
+      if (result > 0) {
+        alignFrames -= Math.max(0, audioTarget - result);
+        audioTarget = result;
+      }
+      android.util.Log.i("EmuGo-audio", "sound delay reduced by " + (frames * 1000 / rate)
+          + " ms, buffer now " + audioTarget + " frames");
+      recentCount = 0;
+      lastLatencyLog = 0;
+      return;
+    }
+    int room = rate * ALIGN_MAX_MS / 1000 - alignFrames;
+    int frames = Math.min(Math.min(rate * ms / 1000, room),
+        a.getBufferCapacityInFrames() - audioTarget);
     if (frames <= 0) return;
+    alignFrames += frames;
     int result = a.setBufferSizeInFrames(audioTarget + frames);
     if (result > 0) audioTarget = result;
     short[] silence = new short[frames * 2];
@@ -873,7 +893,8 @@ public final class CoreActivity extends Activity {
     }
     android.util.Log.i("EmuGo-audio", "sound delayed by " + (offset / 2 * 1000 / rate)
         + " ms, buffer now " + audioTarget + " frames");
-    // A fresh figure for the other side, which compares against it.
+    // Fresh figures for the other side, which compares against them.
+    recentCount = 0;
     lastLatencyLog = 0;
   }
 
@@ -897,8 +918,21 @@ public final class CoreActivity extends Activity {
     // The timestamp is a little old; the frames played since then are not still waiting.
     long played = audioStamp.framePosition + (now - audioStamp.nanoTime) * rate / 1_000_000_000L;
     long late = (audioWritten - played) * 1000 / rate;
-    // Just after a start the track has not played enough for a fair figure.
-    if (audioWritten > rate) shareLatency((int) late);
+    // Only steady figures count: after the sound ran dry the track's clock restarts and the
+    // figure is off by up to a few hundred ms. The middle of the last three is shared.
+    int underruns = a.getUnderrunCount();
+    boolean steady = underruns == latencyUnderruns && audioWritten > rate;
+    latencyUnderruns = underruns;
+    if (steady) {
+      recentLatency[recentCount++ % 3] = (int) late;
+      if (recentCount >= 3) {
+        int[] sorted = recentLatency.clone();
+        java.util.Arrays.sort(sorted);
+        shareLatency(sorted[1]);
+      }
+    } else {
+      recentCount = 0;
+    }
     android.media.AudioDeviceInfo device = a.getRoutedDevice();
     android.util.Log.i("EmuGo-audio", "latency " + late + " ms (buffer " + audioTarget
         + " frames, " + (a.getPerformanceMode() == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
@@ -906,6 +940,11 @@ public final class CoreActivity extends Activity {
         + ", output " + (device == null ? "?" : device.getType() + " " + device.getProductName())
         + (net != null ? ", in a session" : "") + ")");
   }
+  private int latencyUnderruns, recentCount;
+  private final int[] recentLatency = new int[3];
+  /** Silence added to line this device up with the other one, in frames; can be taken back. */
+  private int alignFrames;
+  private static final int ALIGN_MAX_MS = 120;
   private long lastAudioCall;
   // Set when a session starts: the buffer goes back to its smallest size.
   private volatile boolean audioReset;
@@ -917,10 +956,12 @@ public final class CoreActivity extends Activity {
     // In a session the game waits for the other player now and then; the sound runs dry while
     // it does. That is not the core being slow, and a bigger buffer would only make every
     // following sound late by the same amount for the rest of the session.
-    boolean stalled = net != null && now - lastAudioCall > 40_000_000L;
+    boolean stalled = net != null && now - lastAudioCall > 25_000_000L;
     lastAudioCall = now;
     if (audioReset) {
       audioReset = false;
+      alignFrames = 0;
+      recentCount = 0;
       int result = a.setBufferSizeInFrames(audioBase);
       if (result > 0) audioTarget = result;
       audioUnderruns = a.getUnderrunCount();
@@ -1863,7 +1904,7 @@ public final class CoreActivity extends Activity {
     Sounds.play(Sounds.Sound.PLAYER_JOINED);
     pauseBack = () -> refuse(session);
     pauseMenu.replacePage(getString(R.string.x_wants_to_join, session.peerName), null,
-        labels(R.string.let_them_join, R.string.refuse), 0, (d, w) -> {
+        labels(R.string.let_them_join, R.string.refuse), -1, (d, w) -> {
           if (w == 0) admit(session);
           else refuse(session);
         });
@@ -1886,6 +1927,7 @@ public final class CoreActivity extends Activity {
       restartForLink(session, linkCore);
       return;
     }
+    if (wifi != null) wifi.sessionStarted();
     net = session;
     session.setInputs(CoreActivity::nativeNetRemote);
     session.start(netListener);

@@ -368,6 +368,17 @@ final class WifiDirect {
     manager.stopPeerDiscovery(channel, IGNORE);
   }
 
+  /**
+   * Host, once the other player is in: no more discovery. It makes the radio hop between the
+   * Wi-Fi Direct channels every few seconds, and the group goes quiet meanwhile: the game waits
+   * up to 200 ms for input each time. The group itself stays up.
+   */
+  void sessionStarted() {
+    stopDiscovery();
+    manager.clearLocalServices(channel, IGNORE);
+    android.util.Log.i("EmuGo-net", "discovery stopped for the session");
+  }
+
   /** Ends hosting or joining and leaves the group. */
   void stop() {
     stopDiscovery();

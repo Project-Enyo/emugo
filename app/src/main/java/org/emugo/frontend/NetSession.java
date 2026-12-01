@@ -299,6 +299,93 @@ final class NetSession {
 
   void setInputs(InputSink sink) {
     this.inputs = sink;
+    if (sink != null) startFastInputs();
+  }
+
+  // ---- Fast inputs (Wi-Fi Direct) ----
+  // Over TCP one lost packet holds back everything behind it until it is resent, about 200 ms
+  // later on Android: the game stalls. Inputs therefore also go as UDP datagrams, each with the
+  // last eight frames, so a lost one is covered by the next a frame later. TCP still carries
+  // every input too; whichever copy arrives first counts.
+  static final int FAST_PORT = WifiDirect.PORT + 1;
+  private static final int FAST_FRAMES = 8;
+  private java.net.DatagramSocket fast;
+  private volatile java.net.InetSocketAddress fastPeer;
+  private final short[][] recentInputs = new short[FAST_FRAMES][5];
+  private final int[] recentFrames = new int[FAST_FRAMES];
+  private int recentCount;
+
+  private synchronized void startFastInputs() {
+    if (fast != null || online || peer == null || closed) return;
+    try {
+      java.net.DatagramSocket socket = new java.net.DatagramSocket(null);
+      socket.setReuseAddress(true);
+      socket.bind(new InetSocketAddress(host ? FAST_PORT : 0));
+      fast = socket;
+      // The guest knows the host's address; the host learns the guest's from its datagrams.
+      if (!host) fastPeer = new InetSocketAddress(peer, FAST_PORT);
+      Thread reader = new Thread(() -> readFastInputs(socket), "EmuGo-net-fast");
+      reader.setPriority(Thread.MAX_PRIORITY);
+      reader.setDaemon(true);
+      reader.start();
+      android.util.Log.i("EmuGo-net", "fast inputs on UDP port " + socket.getLocalPort());
+    } catch (IOException e) {
+      android.util.Log.w("EmuGo-net", "fast inputs unavailable, TCP only: " + e);
+    }
+  }
+
+  private void readFastInputs(java.net.DatagramSocket socket) {
+    byte[] buffer = new byte[1 + FAST_FRAMES * 14];
+    java.net.DatagramPacket packet = new java.net.DatagramPacket(buffer, buffer.length);
+    while (!closed) {
+      try {
+        socket.receive(packet);
+      } catch (IOException e) {
+        return;
+      }
+      // Only the other player's device: the one this session's connection goes to.
+      if (!peer.equals(packet.getAddress())) continue;
+      if (host && fastPeer == null)
+        fastPeer = new InetSocketAddress(packet.getAddress(), packet.getPort());
+      InputSink sink = inputs;
+      int count = packet.getLength() > 0 ? buffer[0] & 0xFF : 0;
+      if (sink == null || packet.getLength() < 1 + count * 14) continue;
+      java.nio.ByteBuffer data = java.nio.ByteBuffer.wrap(buffer, 1, count * 14);
+      for (int i = 0; i < count; i++) {
+        int frame = data.getInt();
+        int buttons = data.getShort() & 0xFFFF;
+        sink.onInput(frame, buttons, data.getShort(), data.getShort(), data.getShort(),
+            data.getShort());
+      }
+    }
+  }
+
+  /** Core thread: this frame's input with the ones before it, in one datagram. */
+  private void sendFastInput(int frame, int buttons, int lx, int ly, int rx, int ry) {
+    java.net.DatagramSocket socket = fast;
+    java.net.InetSocketAddress target = fastPeer;
+    int slot = recentCount++ % FAST_FRAMES;
+    recentFrames[slot] = frame;
+    short[] input = recentInputs[slot];
+    input[0] = (short) buttons;
+    input[1] = (short) lx;
+    input[2] = (short) ly;
+    input[3] = (short) rx;
+    input[4] = (short) ry;
+    if (socket == null || target == null) return;
+    int count = Math.min(recentCount, FAST_FRAMES);
+    java.nio.ByteBuffer data = java.nio.ByteBuffer.allocate(1 + count * 14);
+    data.put((byte) count);
+    for (int i = 0; i < count; i++) {
+      int at = (recentCount - 1 - i) % FAST_FRAMES; // newest first
+      data.putInt(recentFrames[at]);
+      for (short value : recentInputs[at]) data.putShort(value);
+    }
+    try {
+      socket.send(new java.net.DatagramPacket(data.array(), data.position(), target));
+    } catch (IOException ignored) {
+      // TCP carries the input as well.
+    }
   }
 
   /** The other device's address (the link cable server, for a guest). */
@@ -449,6 +536,7 @@ final class NetSession {
     } catch (IOException ignored) {
     }
     send(INPUT, bytes.toByteArray());
+    sendFastInput(frame, buttons, lx, ly, rx, ry);
   }
 
   /** Sends this side's checksum; true when the host finds the two sides out of step. */
@@ -511,6 +599,8 @@ final class NetSession {
     closed = true;
     outbox.clear();
     outbox.add(CLOSE);
+    java.net.DatagramSocket fastSocket = fast;
+    if (fastSocket != null) fastSocket.close();
     try {
       socket.close();
     } catch (IOException ignored) {

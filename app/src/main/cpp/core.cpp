@@ -176,6 +176,14 @@ static std::atomic<int> netLatencyDiffMs{INT32_MIN};  // other speaker's delay m
 static std::map<uint32_t, std::chrono::steady_clock::time_point> netRemoteArrival;  // netLock
 static std::map<uint32_t, std::chrono::steady_clock::time_point> netLocalTime;      // core thread
 static uint32_t netNextAlign = 0;
+// Where a session's time goes, logged every 300 frames: waiting for the other player's input
+// (the network) against running the core (the CPU).
+static struct {
+  double waitMs = 0, waitMax = 0, runMs = 0, runMax = 0;
+  int waits = 0;
+  bool waiting = false;
+  std::chrono::steady_clock::time_point waitBegan;
+} netStats;
 
 // ---- Netpacket: a core's own link (gpSP's link cable and wireless adapter) ----
 // Packets go through the EmuGo! session; both games run freely, only the link is shared. This
@@ -699,13 +707,18 @@ static void alignSound(JNIEnv* env) {
   std::sort(early.begin(), early.end());
   std::sort(lead.begin(), lead.end());
   double heard = early[early.size() / 2], ahead = lead[lead.size() / 2];
-  bool act = heard > 8 && soundDelayMethod && env;
+  // Early: add delay here. Late: take back delay added here before (Java knows how much);
+  // the other side is then the early one only if it really is. Small gaps are left alone.
+  bool act = (heard > 15 || heard < -15) && soundDelayMethod && env;
   __android_log_print(ANDROID_LOG_INFO, "EmuGo-audio",
                       "sync: heard %.0f ms earlier (emulating %.0f ms ahead, speaker difference %d ms,"
                       " round trip %d ms)%s",
-                      heard, ahead, diff, rtt, act ? ", delaying the sound" : "");
+                      heard, ahead, diff, rtt,
+                      !act ? "" : heard > 0 ? ", delaying the sound" : ", taking back delay");
   if (!act) return;
-  env->CallVoidMethod(activity, soundDelayMethod, (jint)(heard + .5));
+  // Half of a take-back: the other side may still correct its own part.
+  env->CallVoidMethod(activity, soundDelayMethod,
+                      (jint)(heard > 0 ? heard + .5 : heard / 2 - .5));
   if (env->ExceptionCheck()) env->ExceptionClear();
   // The next estimate needs the other side's figure for the new delay.
   netNextAlign = netFrame + 300;
@@ -1183,6 +1196,17 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
               }
             }
           }
+          if (!have && !netStats.waiting) {
+            netStats.waiting = true;
+            netStats.waitBegan = std::chrono::steady_clock::now();
+          } else if (have && netStats.waiting) {
+            netStats.waiting = false;
+            double waited = std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - netStats.waitBegan).count();
+            netStats.waitMs += waited;
+            netStats.waits++;
+            if (waited > netStats.waitMax) netStats.waitMax = waited;
+          }
           if (!have) {
             // Waiting for the other player; after a moment the UI says so.
             if (!netWaiting && std::chrono::steady_clock::now() - netWaitStart >
@@ -1212,7 +1236,23 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
           frameInput[1] = liveInput(1);
         }
         serviceNetpacket();
+        auto runStart = std::chrono::steady_clock::now();
         run();
+        if (netActive) {
+          double ran = std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - runStart).count();
+          netStats.runMs += ran;
+          if (ran > netStats.runMax) netStats.runMax = ran;
+          if (netFrame > 0 && netFrame % 300 == 0) {
+            __android_log_print(ANDROID_LOG_INFO, "EmuGo-net",
+                                "frames to %u: core %.1f ms average, %.1f ms worst; waited for the"
+                                " other player %d times, %.0f ms in all, %.0f ms longest",
+                                netFrame, netStats.runMs / 300, netStats.runMax, netStats.waits,
+                                netStats.waitMs, netStats.waitMax);
+            netStats.waitMs = netStats.waitMax = netStats.runMs = netStats.runMax = 0;
+            netStats.waits = 0;
+          }
+        }
         ra::frame();
         if (ra::takeResetRequest() && reset) reset();
         flushRumble(env);
