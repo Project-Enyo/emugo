@@ -392,9 +392,15 @@ final class NetJoin {
             break;
           }
         }
-        if (picks.size() == 1) {
-          // Nothing to choose: no game of this device's own, so the host's game it is.
-          sendCartridge(picks.get(0), same);
+        // Nothing to ask when the cartridge is known: the game this player came from (Join a
+        // friend), this device's own copy of the host's game, or the host's game as the only one.
+        Library.Game known = null;
+        for (Library.Game candidate : picks)
+          if (candidate != null && candidate.uri.toString().equals(carriedGameUri))
+            known = candidate;
+        if (known == null && same != null) known = same;
+        if (known != null || picks.size() == 1) {
+          sendCartridge(known != null ? known : picks.get(0), same);
           return;
         }
         screen.showChoice(activity.getString(R.string.cartridge_choice_title),

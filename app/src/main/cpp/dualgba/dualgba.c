@@ -43,6 +43,7 @@
 #include <mgba/gba/core.h>
 #include <mgba/gba/interface.h>
 #include <mgba/internal/gba/gba.h>
+#include <mgba/internal/gba/io.h>
 #include <mgba/internal/gba/sio.h>
 #include <mgba/internal/gba/sio/lockstep.h>
 #include <mgba-util/audio-buffer.h>
@@ -242,6 +243,18 @@ static struct VFile* entryState;
 static bool entryValid;
 #define LINK_REQUEST_CARTRIDGE 1
 #define LINK_REQUEST_NO_CARTRIDGE 2
+#define LINK_REQUEST_WIRELESS 3
+/* Games looking for a Wireless Adapter: they reset it through general-purpose mode and talk to
+ * it in 32-bit normal mode. Pokemon Emerald does so at boot and on its main menu too; only a
+ * check made while its overworld runs comes from a wireless counter. The frontend names where
+ * the game keeps its current screen routine and the overworld's (emugo_dualgba_wireless, as
+ * "IWRAM offset=routine" in hex, such as 22C4=08085E79). */
+static uint32_t wirelessAt, wirelessScreen;
+/* And where its script engine keeps its status (2: no script): entering a Pokemon Center makes
+ * Emerald look for wireless players by itself, a counter's check runs inside its talk script. */
+static uint32_t wirelessScriptAt;
+static bool wirelessScript;
+static bool wirelessAsked;
 
 static uint32_t frameNow(void) {
 	return players[0].core ? players[0].core->frameCounter(players[0].core) : 0;
@@ -265,10 +278,26 @@ static void probeSetMode(struct GBASIODriver* driver, enum GBASIOMode mode) {
 		probeLeftAt = now;
 		entryValid = false;
 	}
+	if (mode == GBA_SIO_NORMAL_32 && wirelessScreen && players[0].core) {
+		struct GBA* g = players[0].core->board;
+		uint32_t screen;
+		memcpy(&screen, (uint8_t*) g->memory.iwram + wirelessAt, 4);
+		bool talking = !wirelessScript || ((uint8_t*) g->memory.iwram)[wirelessScriptAt] != 2;
+		if (screen == wirelessScreen && talking) {
+			wirelessAsked = true;
+		}
+	}
 	probeMode = mode;
 #ifdef DUALGBA_TEST
 	fprintf(stderr, "link probe: frame %u mode %d%s\n", now, mode,
 	        mode == GBA_SIO_MULTI && probeFromBios ? " (BIOS)" : "");
+	if (getenv("DUALGBA_PEEK") && players[0].core) {
+		struct GBA* g = players[0].core->board;
+		uint32_t at = (uint32_t) strtoul(getenv("DUALGBA_PEEK"), NULL, 16) & (GBA_SIZE_IWRAM - 1);
+		uint32_t word;
+		memcpy(&word, (uint8_t*) g->memory.iwram + at, 4);
+		fprintf(stderr, "  iwram %05x = %08x\n", at, word);
+	}
 #endif
 }
 
@@ -308,11 +337,25 @@ static void probeReset(void) {
 	probeModeWrites = 0;
 	probeFromBios = false;
 	entryValid = false;
+	wirelessAsked = false;
 }
 
 /* After each frame: asks the frontend once per wait for a partner. */
 static void probeCheck(void) {
 	uint32_t now = frameNow();
+	if (wirelessAsked) {
+		/* One check is a few mode changes in a row: one question. */
+		wirelessAsked = false;
+		unsigned kind = LINK_REQUEST_WIRELESS;
+#ifdef DUALGBA_TEST
+		fprintf(stderr, "link probe: frame %u LINK REQUEST kind %u (wireless)\n", now, kind);
+#endif
+		if (log_cb) {
+			log_cb(RETRO_LOG_INFO, "dual GBA: the game is looking for a Wireless Adapter\n");
+		}
+		environ_cb(EMUGO_ENVIRONMENT_LINK_REQUEST, &kind);
+		return;
+	}
 	if (probeMode != GBA_SIO_MULTI) {
 		if (probeReported && (probeFast || now - probeLeftAt >= PROBE_REARM)) {
 			probeReported = false;
@@ -404,8 +447,10 @@ RETRO_API void retro_set_environment(retro_environment_t cb) {
 	environ_cb = cb;
 	static const struct retro_variable vars[] = {
 		{ "emugo_dualgba_mode", "Mode; linked|solo" },
+		{ "emugo_dualgba_link", "Link; cable|wireless" },
 		{ "emugo_dualgba_probe", "Link screen detection; slow|fast" },
 		{ "emugo_dualgba_carry", "State for a link session; now|entry" },
+		{ "emugo_dualgba_wireless", "Wireless counter detection; off" },
 		{ "emugo_dualgba_player", "Player; 1|2" },
 		{ "emugo_dualgba_view", "View; own|both" },
 		{ "emugo_dualgba_rom2", "Player 2 cartridge; same|file|none" },
@@ -523,6 +568,638 @@ static bool setupPlayer(int index, struct VFile* rom, struct VFile* bios, bool i
 	return true;
 }
 
+/* ---- Linked over the air: two Wireless Adapters ----
+ * Each system gets an emulated GBA Wireless Adapter instead of the cable; the two adapters reach
+ * each other directly, so the "radio" is just this file. The adapter speaks 32-bit normal mode:
+ * a reset through general-purpose mode, a "NINTENDO" handshake, then commands (0x9966 LL CC and
+ * LL words) answered by 0x996600(CC+0x80) and the answer's words. While the game waits for data
+ * (commands 0x25, 0x27, 0x37) the adapter drives the clock instead and wakes the game itself.
+ * Written from Nintendo's own adapter library as decompiled in pokeemerald and from the protocol
+ * documentation of gba-link-connection and gpSP. Its state is part of the session's state, so
+ * both devices of a session keep identical adapters. */
+enum {
+	AIR_RESET, AIR_HANDSHAKE, AIR_WAITCMD, AIR_WAITDATA, AIR_RESPCMD, AIR_RESPDATA, AIR_RESPERR,
+	AIR_RESPERR2, AIR_WAITEVENT, AIR_WAITRESP
+};
+enum { RADIO_IDLE, RADIO_HOST, RADIO_CLIENT };
+#define AIR_QUEUE 4
+
+struct AirPacket {
+	uint32_t length; /* bytes */
+	uint8_t data[92];
+};
+
+/* Plain data only: it is copied into and out of states as it is. */
+struct Adapter {
+	uint32_t comstate, radio, count, previous, plen, cmd, error;
+	uint32_t buf[255];
+	uint32_t response;        /* the answer to the transfer under way */
+	uint32_t timeoutFrames, retransmits;
+	uint64_t waitUntil, retransmitUntil;
+	uint32_t devid;           /* this adapter's ID while hosting or connected */
+	uint32_t peerDevid;       /* host: its client's ID */
+	uint32_t broadcast[6];
+	uint32_t txLength;
+	uint32_t tx[23];
+	struct AirPacket rx[AIR_QUEUE];
+	uint32_t rxCount;
+	uint32_t ids;             /* IDs handed out, for the next one */
+	/* The word under way: mGBA's states keep no transfer in flight, so the adapter times its
+	 * transfers itself and a state carries the one under way. */
+	uint32_t transferPending;
+	uint64_t transferAt;
+};
+
+struct AdapterDriver {
+	struct GBASIODriver d;
+	int index;
+	struct mTimingEvent transferDone;
+};
+
+static bool wireless;
+static struct Adapter air[2];
+static struct AdapterDriver adapterDrivers[2];
+static bool adaptersAttached;
+
+static struct Adapter* peerOf(int index) {
+	return &air[1 - index];
+}
+
+static uint64_t cpuTime(int index) {
+	struct GBA* gba = players[index].core->board;
+	return mTimingGlobalTime(&gba->timing);
+}
+
+static void airReset(struct Adapter* a) {
+	uint32_t ids = a->ids;
+	memset(a, 0, sizeof(*a));
+	a->ids = ids;
+	a->timeoutFrames = 32;
+	a->retransmits = 4;
+}
+
+/* IDs differ between the two adapters and from one session to the next, never zero. */
+static uint32_t airNewId(int index) {
+	struct Adapter* a = &air[index];
+	a->ids++;
+	return 0x1000 | ((index * 0x400 + a->ids * 0x73 + frameNow()) & 0x7FFF);
+}
+
+static void airQueue(struct Adapter* to, const uint32_t* words, uint32_t length) {
+	if (to->rxCount >= AIR_QUEUE || length > sizeof(to->rx[0].data)) {
+		return;
+	}
+	struct AirPacket* p = &to->rx[to->rxCount++];
+	p->length = length;
+	for (uint32_t i = 0; i < length; i++) {
+		p->data[i] = words[i / 4] >> (8 * (i & 3));
+	}
+}
+
+static void airDrop(struct Adapter* a) {
+	memmove(&a->rx[0], &a->rx[1], sizeof(a->rx[0]) * (AIR_QUEUE - 1));
+	memset(&a->rx[AIR_QUEUE - 1], 0, sizeof(a->rx[0]));
+	a->rxCount--;
+}
+
+static uint32_t airWord(const uint8_t* bytes) {
+	return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | ((uint32_t) bytes[3] << 24);
+}
+
+/* The other adapter goes back to idle: its partner left. */
+static void airPartingOf(int index) {
+	struct Adapter* peer = peerOf(index);
+	if (peer->radio == RADIO_CLIENT) {
+		peer->radio = RADIO_IDLE;
+		peer->devid = 0;
+		peer->rxCount = 0;
+	} else if (peer->radio == RADIO_HOST) {
+		peer->peerDevid = 0;
+		peer->rxCount = 0;
+	}
+}
+
+/* A whole command is in: the number of answer words, or -1 for an error answer. */
+static int airCommand(int index) {
+	struct Adapter* a = &air[index];
+	struct Adapter* peer = peerOf(index);
+	uint32_t* buf = a->buf;
+	uint32_t n = 0;
+	switch (a->cmd) {
+	case 0x10: /* hello */
+	case 0x3D: /* end of setup */
+	case 0x1C: /* start reading broadcasts */
+		return 0;
+	case 0x17: /* timeout in frames and retransmissions */
+		if (a->plen) {
+			a->timeoutFrames = buf[0] & 0xFF;
+			a->retransmits = (buf[0] >> 8) & 0xFF;
+		}
+		return 0;
+	case 0x11: /* signal strength per slot */
+		buf[0] = a->radio == RADIO_HOST ? (a->peerDevid ? 0xFF : 0)
+		         : a->radio == RADIO_CLIENT ? 0xFF : 0;
+		return 1;
+	case 0x12: /* version */
+		buf[0] = 0x00830117;
+		return 1;
+	case 0x13: /* status: own ID, slots, state */
+		buf[0] = a->radio == RADIO_HOST ? (1u << 24) | a->devid
+		         : a->radio == RADIO_CLIENT ? (5u << 24) | (1u << 16) | a->devid : 0;
+		return 1;
+	case 0x14: /* slots in use */
+		if (a->radio != RADIO_HOST) {
+			return 0;
+		}
+		buf[n++] = a->peerDevid ? 1 : 0;
+		if (a->peerDevid) {
+			buf[n++] = a->peerDevid;
+		}
+		return n;
+	case 0x16: /* what to broadcast while hosting */
+		if (a->plen == 6) {
+			memcpy(a->broadcast, buf, sizeof(a->broadcast));
+		}
+		return 0;
+	case 0x1D: /* broadcasts heard */
+	case 0x1E:
+		if (peer->radio == RADIO_HOST && !peer->peerDevid) {
+			buf[n++] = peer->devid;
+			memcpy(&buf[n], peer->broadcast, sizeof(peer->broadcast));
+			n += 6;
+		}
+		return n;
+	case 0x19: /* start hosting */
+		if (a->radio == RADIO_CLIENT) {
+			return -1;
+		}
+		if (a->radio == RADIO_IDLE) {
+			a->devid = airNewId(index);
+			a->peerDevid = 0;
+			a->rxCount = 0;
+			a->radio = RADIO_HOST;
+		}
+		return 0;
+	case 0x1A: /* clients connected so far */
+		if (a->radio != RADIO_HOST) {
+			return -1;
+		}
+		if (a->peerDevid) {
+			buf[n++] = a->peerDevid;
+		}
+		return n;
+	case 0x1B: /* stop accepting clients */
+		if (a->radio != RADIO_HOST) {
+			return -1;
+		}
+		if (!a->peerDevid) {
+			a->radio = RADIO_IDLE;
+		}
+		return 0;
+	case 0x1F: /* connect to the host with this ID */
+		if (a->radio == RADIO_HOST) {
+			return -1;
+		}
+		if (peer->radio == RADIO_HOST && !peer->peerDevid && peer->devid == (buf[0] & 0xFFFF)) {
+			a->devid = airNewId(index);
+			a->radio = RADIO_CLIENT;
+			a->rxCount = 0;
+			peer->peerDevid = a->devid;
+			peer->rxCount = 0;
+		}
+		return 0;
+	case 0x20: /* connection under way? */
+		if (a->radio == RADIO_HOST) {
+			return -1;
+		}
+		buf[0] = a->radio == RADIO_CLIENT ? a->devid : 0x02000000;
+		return 1;
+	case 0x21: /* connection done */
+		if (a->radio == RADIO_HOST) {
+			return -1;
+		}
+		buf[0] = a->radio == RADIO_CLIENT ? a->devid : 0x01000000;
+		return 1;
+	case 0x24: /* send */
+	case 0x25: /* send and wait */
+		if (a->plen) {
+			a->txLength = a->radio == RADIO_HOST ? buf[0] & 0x7F : (buf[0] >> 8) & 0x1F;
+			uint32_t words = a->plen - 1 < 23 ? a->plen - 1 : 23;
+			memcpy(a->tx, &buf[1], words * 4);
+		}
+		/* fall through */
+	case 0x37: /* send the last data again, then wait */
+		if (a->radio == RADIO_HOST && a->peerDevid) {
+			airQueue(peer, a->tx, a->txLength <= 90 ? a->txLength : 90);
+		} else if (a->radio == RADIO_CLIENT && peer->radio == RADIO_HOST
+		           && peer->peerDevid == a->devid) {
+			airQueue(peer, a->tx, a->txLength <= 16 ? a->txLength : 16);
+		} else if (a->radio == RADIO_IDLE) {
+			return -1;
+		}
+		return 0;
+	case 0x26: /* receive */
+		if (a->radio == RADIO_HOST) {
+			buf[n++] = 0;
+			if (a->rxCount) {
+				uint32_t length = a->rx[0].length;
+				buf[0] = length << 8;
+				for (uint32_t i = 0; i < (length + 3) / 4; i++) {
+					buf[n++] = airWord(&a->rx[0].data[i * 4]);
+				}
+				airDrop(a);
+			}
+			return n;
+		}
+		if (a->radio == RADIO_CLIENT) {
+			uint32_t length = a->rxCount ? a->rx[0].length : 0;
+			buf[n++] = length;
+			for (uint32_t i = 0; i < (length + 3) / 4; i++) {
+				buf[n++] = airWord(&a->rx[0].data[i * 4]);
+			}
+			if (a->rxCount) {
+				airDrop(a);
+			}
+			return n;
+		}
+		return 0;
+	case 0x27: /* wait for data */
+		return 0;
+	case 0x30: /* disconnect */
+		if (a->radio == RADIO_CLIENT || (a->radio == RADIO_HOST && (buf[0] & 1) && a->plen)) {
+			airPartingOf(index);
+			if (a->radio == RADIO_CLIENT) {
+				a->radio = RADIO_IDLE;
+				a->devid = 0;
+			} else {
+				a->peerDevid = 0;
+			}
+			a->rxCount = 0;
+		}
+		return 0;
+	default:
+#ifdef DUALGBA_TEST
+		fprintf(stderr, "adapter %d: unknown command %02x\n", index + 1, a->cmd);
+#endif
+		return 0;
+	}
+}
+
+static void airFinishCommand(int index) {
+	struct Adapter* a = &air[index];
+	int answer = airCommand(index);
+#ifdef DUALGBA_TEST
+	if (getenv("DUALGBA_AIRLOG")) {
+		fprintf(stderr, "adapter %d: frame %u command %02x (%u words) -> %d, radio %u\n", index + 1,
+		        players[index].core->frameCounter(players[index].core), a->cmd, a->plen, answer,
+		        a->radio);
+	}
+#endif
+	a->count = 0;
+	if (answer < 0) {
+		a->comstate = AIR_RESPERR;
+		a->error = 1;
+	} else {
+		a->comstate = AIR_RESPCMD;
+		a->plen = (uint32_t) answer;
+	}
+}
+
+/* One 32-bit transfer with the game as clock master: what the adapter answers to sent. */
+static uint32_t airTransfer(int index, uint32_t sent) {
+	struct Adapter* a = &air[index];
+	uint32_t answer = 0x80000000;
+	switch (a->comstate) {
+	case AIR_RESET:
+		answer = 0;
+		if ((sent & 0xFFFF) == 0x494E) {
+			a->comstate = AIR_HANDSHAKE;
+		}
+		break;
+	case AIR_HANDSHAKE:
+		answer = (sent << 16) | (~a->previous & 0xFFFF);
+		if (sent == 0xB0BB8001) {
+			a->comstate = AIR_WAITCMD;
+		}
+		break;
+	case AIR_WAITCMD:
+		if ((sent >> 16) == 0x9966) {
+			a->plen = (sent >> 8) & 0xFF;
+			a->cmd = sent & 0xFF;
+			a->count = 0;
+			if (a->plen) {
+				a->comstate = AIR_WAITDATA;
+			} else {
+				airFinishCommand(index);
+			}
+		}
+		break;
+	case AIR_WAITDATA:
+		a->buf[a->count++] = sent;
+		if (a->count >= a->plen) {
+			airFinishCommand(index);
+		}
+		break;
+	case AIR_RESPCMD:
+		answer = 0x99660080 | a->cmd | (a->plen << 8);
+		if (a->cmd == 0x25 || a->cmd == 0x27 || a->cmd == 0x37) {
+			/* Now the adapter drives the clock until it has something to say. */
+			a->comstate = AIR_WAITEVENT;
+			uint64_t now = cpuTime(index);
+			a->waitUntil = now + (uint64_t) a->timeoutFrames * VIDEO_TOTAL_LENGTH;
+			a->retransmitUntil = now + (uint64_t) a->retransmits * VIDEO_TOTAL_LENGTH / 6;
+		} else {
+			a->comstate = a->plen ? AIR_RESPDATA : AIR_WAITCMD;
+		}
+		break;
+	case AIR_RESPDATA:
+		answer = a->buf[a->count++];
+		if (a->count >= a->plen) {
+			a->comstate = AIR_WAITCMD;
+		}
+		break;
+	case AIR_RESPERR:
+		answer = 0x996601EE;
+		a->comstate = AIR_RESPERR2;
+		break;
+	case AIR_RESPERR2:
+		answer = a->error;
+		a->comstate = AIR_WAITCMD;
+		break;
+	default:
+		break;
+	}
+#ifdef DUALGBA_TEST
+	if (getenv("DUALGBA_AIRLOG") && atoi(getenv("DUALGBA_AIRLOG")) > 1) {
+		fprintf(stderr, "adapter %d: sent %08x -> %08x (state %u)\n", index + 1, sent, answer,
+		        a->comstate);
+	}
+#endif
+	a->previous = sent;
+	return answer;
+}
+
+static int adapterIndex(struct GBASIODriver* driver) {
+	return ((struct AdapterDriver*) driver)->index;
+}
+
+static bool adapterHandlesMode(struct GBASIODriver* driver, enum GBASIOMode mode) {
+	(void) driver;
+	return mode == GBA_SIO_NORMAL_32 || mode == GBA_SIO_NORMAL_8 || mode == GBA_SIO_GPIO;
+}
+
+static int adapterConnected(struct GBASIODriver* driver) {
+	(void) driver;
+	return 1;
+}
+
+/* A pulse on SD in general-purpose mode resets the adapter. */
+static uint16_t adapterWriteRCNT(struct GBASIODriver* driver, uint16_t value) {
+	uint16_t old = driver->p->rcnt;
+#ifdef DUALGBA_TEST
+	if (getenv("DUALGBA_AIRLOG") && atoi(getenv("DUALGBA_AIRLOG")) > 1) {
+		fprintf(stderr, "adapter %d: rcnt %04x -> %04x (mode %d)\n", adapterIndex(driver) + 1, old,
+		        value, driver->p->mode);
+	}
+#endif
+	if (driver->p->mode == GBA_SIO_GPIO && (value & 0x20) && !(old & 0x02)) {
+		airReset(&air[adapterIndex(driver)]);
+	}
+	return value;
+}
+
+static uint32_t airTransfer(int index, uint32_t sent);
+
+static uint32_t sentWord(struct GBASIO* sio) {
+	uint16_t* io = sio->p->memory.io;
+	return io[GBA_REG(SIODATA32_LO)] | ((uint32_t) io[GBA_REG(SIODATA32_HI)] << 16);
+}
+
+static void adapterSchedule(struct AdapterDriver* self, int32_t cycles) {
+	struct GBA* gba = self->d.p->p;
+	mTimingDeschedule(&gba->timing, &self->transferDone);
+	mTimingSchedule(&gba->timing, &self->transferDone, cycles);
+	air[self->index].transferPending = 1;
+	air[self->index].transferAt = mTimingGlobalTime(&gba->timing) + (uint64_t) cycles;
+}
+
+static void adapterTransferDone(struct mTiming* timing, void* context, uint32_t cyclesLate) {
+	(void) timing;
+	struct AdapterDriver* driver = context;
+	air[driver->index].transferPending = 0;
+	driver->d.p->siocnt |= 0x0004; /* busy with the word, until the game raises SO */
+	GBASIONormal32FinishTransfer(driver->d.p, air[driver->index].response, cyclesLate);
+}
+
+/* SI is the adapter's busy line: low when it is ready for the next word. */
+static uint16_t adapterWriteSIOCNT(struct GBASIODriver* driver, uint16_t value) {
+	uint16_t old = driver->p->siocnt;
+	/* Armed as slave and then switched to the game's own clock: on a GBA that starts the
+	 * transfer (Nintendo's adapter library does this), while mGBA only starts one when the start
+	 * bit itself goes up. */
+	if ((value & 0x0080) && (old & 0x0080) && (value & 0x0001) && !(old & 0x0001)
+	    && driver->p->mode == GBA_SIO_NORMAL_32) {
+		struct AdapterDriver* self = (struct AdapterDriver*) driver;
+		air[self->index].response = airTransfer(self->index, sentWord(driver->p));
+		adapterSchedule(self, GBASIOTransferCycles(GBA_SIO_NORMAL_32, value, 1));
+	}
+	value = (value & ~0x0004) | (old & 0x0004);
+	if (value & 0x0001) {
+		if ((value & 0x0008) && !(old & 0x0008)) {
+			value &= ~0x0004;
+		}
+	} else {
+		if ((value & 0x0008) && !(old & 0x0008)) {
+			value |= 0x0004;
+		}
+		if (!(value & 0x0008) && (old & 0x0008)) {
+			value &= ~0x0004;
+		}
+	}
+	return value;
+}
+
+/* The game starts a transfer: as clock master the answer is ready at once; as slave it waits
+ * for the adapter (adapterUpdate). */
+static bool adapterStart(struct GBASIODriver* driver) {
+	int index = adapterIndex(driver);
+	struct GBASIO* sio = driver->p;
+	if (!(sio->siocnt & 0x0001)) {
+		return false;
+	}
+	air[index].response = airTransfer(index, sentWord(sio));
+	adapterSchedule((struct AdapterDriver*) driver,
+	                GBASIOTransferCycles(GBA_SIO_NORMAL_32, sio->siocnt, 1));
+	return false;
+}
+
+/* After each word the adapter is busy (SI high) until the game raises SO: Nintendo's library
+ * waits for exactly that handshake before it goes on. */
+static uint32_t adapterFinish32(struct GBASIODriver* driver) {
+	driver->p->siocnt |= 0x0004;
+	return air[adapterIndex(driver)].response;
+}
+
+static uint8_t adapterFinish8(struct GBASIODriver* driver) {
+	driver->p->siocnt |= 0x0004;
+	return (uint8_t) air[adapterIndex(driver)].response;
+}
+
+static bool airDataWaiting(const struct Adapter* a) {
+	return (a->radio == RADIO_HOST || a->radio == RADIO_CLIENT) && a->rxCount > 0;
+}
+
+/* Between slices: an adapter waiting for an event answers the game when one has come. */
+static void adapterUpdate(int index) {
+	struct Adapter* a = &air[index];
+	struct GBA* gba = players[index].core->board;
+	struct GBASIO* sio = &gba->sio;
+	if (sio->mode != GBA_SIO_NORMAL_32) {
+		return;
+	}
+	if (a->comstate == AIR_WAITEVENT && !(sio->siocnt & 0x0001)) {
+		uint64_t now = cpuTime(index);
+		a->count = 0;
+		if (a->radio == RADIO_IDLE) {
+			a->buf[0] = 0x99660129; /* disconnected */
+			a->buf[1] = 0xF;
+			a->buf[2] = 0x80000000;
+			a->plen = 3;
+			a->comstate = AIR_WAITRESP;
+		} else if (airDataWaiting(a)) {
+			a->buf[0] = 0x99660028; /* data came in */
+			a->buf[1] = 0x80000000;
+			a->plen = 2;
+			a->comstate = AIR_WAITRESP;
+		} else if (a->radio == RADIO_HOST && now >= a->retransmitUntil) {
+			a->buf[0] = 0x99660128; /* no answer from the clients */
+			a->buf[1] = 0x00000F0F;
+			a->buf[2] = 0x80000000;
+			a->plen = 3;
+			a->comstate = AIR_WAITRESP;
+		} else if (now >= a->waitUntil) {
+			a->buf[0] = 0x99660027; /* timed out */
+			a->buf[1] = 0x80000000;
+			a->plen = 2;
+			a->comstate = AIR_WAITRESP;
+		}
+	}
+	if (a->comstate == AIR_WAITRESP && !(sio->siocnt & 0x000C) && (sio->siocnt & 0x0080)) {
+		uint32_t word = a->buf[a->count++];
+		if (a->count >= a->plen) {
+			a->comstate = AIR_WAITCMD;
+		}
+		GBASIONormal32FinishTransfer(sio, word, 0);
+	}
+}
+
+/* Solo, for a game with a wireless counter: the probe for multiplayer mode, a Wireless Adapter
+ * with nobody in range for the rest. With an adapter the game never sees one vanish: after a
+ * wireless session it finds its partner gone, as when a friend walks away, instead of a link
+ * error; and its counters work, just with nobody there until a session brings someone. */
+static bool soloAdapter;
+
+static void soloSetMode(struct GBASIODriver* driver, enum GBASIOMode mode) {
+	probeSetMode(driver, mode);
+}
+
+static bool soloHandlesMode(struct GBASIODriver* driver, enum GBASIOMode mode) {
+	return probeHandlesMode(driver, mode) || adapterHandlesMode(driver, mode);
+}
+
+static int soloConnected(struct GBASIODriver* driver) {
+	return driver->p->mode == GBA_SIO_MULTI ? probeConnected(driver) : adapterConnected(driver);
+}
+
+static uint16_t soloWriteSIOCNT(struct GBASIODriver* driver, uint16_t value) {
+	return driver->p->mode == GBA_SIO_MULTI ? probeWriteSIOCNT(driver, value)
+	                                        : adapterWriteSIOCNT(driver, value);
+}
+
+static bool soloStart(struct GBASIODriver* driver) {
+	return driver->p->mode == GBA_SIO_MULTI ? true : adapterStart(driver);
+}
+
+/* A game loaded into a lone adapter (continuing after a session, a resume, a suspend point)
+ * already did its handshake: the adapter is ready for commands, with nobody in range. A game
+ * waiting for the adapter to speak hears that its partner is gone. */
+static void soloAdapterResumed(void) {
+	if (!soloAdapter) {
+		return;
+	}
+	struct GBA* gba = players[0].core->board;
+	uint32_t ids = air[0].ids;
+	airReset(&air[0]);
+	air[0].ids = ids;
+	air[0].comstate = AIR_WAITCMD;
+	if (gba->sio.mode == GBA_SIO_NORMAL_32 && !(gba->sio.siocnt & 0x0001)) {
+		air[0].comstate = AIR_WAITEVENT;
+		air[0].waitUntil = air[0].retransmitUntil = 0;
+	}
+	mTimingDeschedule(&gba->timing, &adapterDrivers[0].transferDone);
+}
+
+static void attachSoloAdapter(void) {
+	struct AdapterDriver* driver = &adapterDrivers[0];
+	memset(driver, 0, sizeof(*driver));
+	driver->index = 0;
+	driver->d.setMode = soloSetMode;
+	driver->d.handlesMode = soloHandlesMode;
+	driver->d.connectedDevices = soloConnected;
+	driver->d.writeRCNT = adapterWriteRCNT;
+	driver->d.writeSIOCNT = soloWriteSIOCNT;
+	driver->d.start = soloStart;
+	driver->d.finishNormal32 = adapterFinish32;
+	driver->d.finishNormal8 = adapterFinish8;
+	driver->transferDone.context = driver;
+	driver->transferDone.callback = adapterTransferDone;
+	driver->transferDone.name = "Wireless Adapter transfer";
+	driver->transferDone.priority = 0x80;
+	memset(air, 0, sizeof(air));
+	airReset(&air[0]);
+	airReset(&air[1]);
+	players[0].core->setPeripheral(players[0].core, mPERIPH_GBA_LINK_PORT, &driver->d);
+	soloAdapter = true;
+}
+
+static void attachAdapters(void) {
+	for (int i = 0; i < 2; i++) {
+		struct AdapterDriver* driver = &adapterDrivers[i];
+		memset(driver, 0, sizeof(*driver));
+		driver->index = i;
+		driver->d.handlesMode = adapterHandlesMode;
+		driver->d.connectedDevices = adapterConnected;
+		driver->d.writeRCNT = adapterWriteRCNT;
+		driver->d.writeSIOCNT = adapterWriteSIOCNT;
+		driver->d.start = adapterStart;
+		driver->d.finishNormal32 = adapterFinish32;
+		driver->d.finishNormal8 = adapterFinish8;
+		driver->transferDone.context = driver;
+		driver->transferDone.callback = adapterTransferDone;
+		driver->transferDone.name = "Wireless Adapter transfer";
+		driver->transferDone.priority = 0x80;
+		players[i].core->setPeripheral(players[i].core, mPERIPH_GBA_LINK_PORT, &driver->d);
+		/* A word under way when the state was saved finishes as it would have. */
+		if (air[i].transferPending) {
+			uint64_t now = cpuTime(i);
+			adapterSchedule(driver, air[i].transferAt > now ? (int32_t) (air[i].transferAt - now) : 0);
+		}
+	}
+	adaptersAttached = true;
+}
+
+static void detachAdapters(void) {
+	if (!adaptersAttached) {
+		return;
+	}
+	for (int i = 0; i < 2; i++) {
+		struct GBA* gba = players[i].core->board;
+		mTimingDeschedule(&gba->timing, &adapterDrivers[i].transferDone);
+		players[i].core->setPeripheral(players[i].core, mPERIPH_GBA_LINK_PORT, NULL);
+	}
+	adaptersAttached = false;
+}
+
 static void attachCable(void) {
 	GBASIOLockstepCoordinatorInit(&coordinator);
 	for (int i = 0; i < 2; i++) {
@@ -567,6 +1244,23 @@ static void detachCable(void) {
 	cableAttached = false;
 }
 
+/* The link between the two systems, whichever it is. */
+static void plugIn(void) {
+	if (wireless) {
+		attachAdapters();
+	} else {
+		attachCable();
+	}
+}
+
+static void unplug(void) {
+	if (wireless) {
+		detachAdapters();
+	} else {
+		detachCable();
+	}
+}
+
 static void syncFrameOffsets(void) {
 	for (int i = 0; i < count; i++) {
 		frameOffset[i] = (int32_t) (players[i].core->frameCounter(players[i].core) - targetFrame);
@@ -592,13 +1286,15 @@ static void loadSoloStart(void) {
 	if (!state) {
 		return;
 	}
-	bool ok = mCoreLoadStateNamed(players[0].core, state, SAVESTATE_SAVEDATA | SAVESTATE_RTC);
+	/* Back on this device's clock: the session's clock setting stays behind. */
+	bool ok = mCoreLoadStateNamed(players[0].core, state, SAVESTATE_SAVEDATA);
 	state->close(state);
 	if (log_cb) {
 		log_cb(ok ? RETRO_LOG_INFO : RETRO_LOG_WARN, "dual GBA: %s the linked game alone\n",
 		       ok ? "continues" : "could not continue");
 	}
 	probeResumed();
+	soloAdapterResumed();
 }
 
 /* A session guest is sent the host's state before it runs a frame: the cable goes in after that
@@ -643,7 +1339,9 @@ static void loadStartStates(void) {
 		if (!state) {
 			continue;
 		}
-		bool ok = mCoreLoadStateNamed(players[i].core, state, SAVESTATE_SAVEDATA | SAVESTATE_RTC);
+		/* Without its clock setting: a game played alone reads this device's clock, and two
+		 * devices' clocks never agree to the millisecond. The session's own clock stays. */
+		bool ok = mCoreLoadStateNamed(players[i].core, state, SAVESTATE_SAVEDATA);
 		state->close(state);
 #ifdef DUALGBA_TEST
 		fprintf(stderr, "start state %d: %s\n", i + 1, ok ? "loaded" : "FAILED");
@@ -656,7 +1354,7 @@ static void loadStartStates(void) {
 	targetFrame = players[0].core->frameCounter(players[0].core);
 	syncFrameOffsets();
 	if (!cableAfterState) {
-		attachCable();
+		plugIn();
 	}
 }
 
@@ -685,6 +1383,10 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game) {
 	bothViews = !solo && strcmp(option("emugo_dualgba_view", "own"), "both") == 0;
 	bool intro = strcmp(option("emugo_dualgba_intro", "on"), "on") == 0;
 	const char* rom2Mode = option("emugo_dualgba_rom2", "same");
+	wireless = !solo && strcmp(option("emugo_dualgba_link", "cable"), "wireless") == 0;
+	memset(air, 0, sizeof(air));
+	airReset(&air[0]);
+	airReset(&air[1]);
 
 	frame = calloc((size_t) 2 * W * H, sizeof(uint32_t));
 	char path[4096];
@@ -706,7 +1408,23 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game) {
 		probe.writeSIOCNT = probeWriteSIOCNT;
 		probeReset();
 		probeFast = strcmp(option("emugo_dualgba_probe", "slow"), "fast") == 0;
-		players[0].core->setPeripheral(players[0].core, mPERIPH_GBA_LINK_PORT, &probe);
+		unsigned at = 0, screen = 0, script = 0;
+		int fields = sscanf(option("emugo_dualgba_wireless", ""), "%x=%x,%x", &at, &screen, &script);
+		wirelessScript = false;
+		if (fields >= 2 && at + 4 <= GBA_SIZE_IWRAM) {
+			wirelessAt = at;
+			wirelessScreen = screen;
+			wirelessScript = fields == 3 && script < GBA_SIZE_IWRAM;
+			wirelessScriptAt = script;
+		} else {
+			wirelessAt = wirelessScreen = 0;
+		}
+		if (wirelessScreen) {
+			attachSoloAdapter();
+		} else {
+			soloAdapter = false;
+			players[0].core->setPeripheral(players[0].core, mPERIPH_GBA_LINK_PORT, &probe);
+		}
 		targetFrame = frameNow();
 		frameOffset[0] = 0;
 		loaded = true;
@@ -755,9 +1473,14 @@ RETRO_API void retro_unload_game(void) {
 		return;
 	}
 	if (solo) {
+		if (soloAdapter) {
+			struct GBA* gba = players[0].core->board;
+			mTimingDeschedule(&gba->timing, &adapterDrivers[0].transferDone);
+		}
 		players[0].core->setPeripheral(players[0].core, mPERIPH_GBA_LINK_PORT, NULL);
+		soloAdapter = false;
 	} else {
-		detachCable();
+		unplug();
 	}
 	for (int i = 0; i < count; i++) {
 		mCoreConfigDeinit(&players[i].core->config);
@@ -794,8 +1517,36 @@ RETRO_API void retro_reset(void) {
  * the frame ends, the system that already finished runs on into the next frame to wake it. */
 static void runBothFrames(void) {
 	++targetFrame;
+	if (solo && soloAdapter) {
+		/* In slices, so the adapter answers within a slice. */
+		uint32_t frame = players[0].core->frameCounter(players[0].core);
+		for (long slices = 0; slices < 4000000
+		     && players[0].core->frameCounter(players[0].core) == frame; ++slices) {
+			players[0].core->runLoop(players[0].core);
+			adapterUpdate(0);
+		}
+		return;
+	}
 	if (solo) {
 		players[0].core->runFrame(players[0].core);
+		return;
+	}
+	if (wireless) {
+		/* Over the air: whichever system is behind in time runs a slice, so each adapter hears
+		 * the other one within a slice. */
+		for (long slices = 0; slices < 4000000; ++slices) {
+			bool behind[2];
+			for (int i = 0; i < 2; i++) {
+				behind[i] = players[i].core->frameCounter(players[i].core) < targetFrame + frameOffset[i];
+			}
+			if (!behind[0] && !behind[1]) {
+				return;
+			}
+			int next = !behind[0] ? 1 : !behind[1] ? 0 : (cpuTime(0) <= cpuTime(1) ? 0 : 1);
+			players[next].core->runLoop(players[next].core);
+			adapterUpdate(next);
+			adapterUpdate(1 - next);
+		}
 		return;
 	}
 	for (long slices = 0; slices < 4000000; ++slices) {
@@ -900,6 +1651,17 @@ RETRO_API void retro_run(void) {
 	if (solo) {
 		probeCheck();
 	}
+#ifdef DUALGBA_TEST
+	if (getenv("DUALGBA_IWRAM_AT") && getenv("DUALGBA_IWRAM_FILE")
+	    && frameNow() == (uint32_t) atoi(getenv("DUALGBA_IWRAM_AT"))) {
+		FILE* f = fopen(getenv("DUALGBA_IWRAM_FILE"), "wb");
+		if (f) {
+			struct GBA* g = players[0].core->board;
+			fwrite(g->memory.iwram, 1, GBA_SIZE_IWRAM, f);
+			fclose(f);
+		}
+	}
+#endif
 	int counts[2] = { drainAudio(0), solo ? 0 : drainAudio(1) };
 	if (!audio_batch_cb) {
 		return;
@@ -960,6 +1722,9 @@ RETRO_API size_t retro_serialize_size(void) {
 		total += 4 + vf->size(vf);
 		vf->close(vf);
 	}
+	if (wireless) {
+		total += 4 + sizeof(air);
+	}
 	/* Room for a state that grows a little, such as one with a save written meanwhile. */
 	return total + 64 * 1024;
 }
@@ -1017,6 +1782,13 @@ RETRO_API bool retro_serialize(void* data, size_t size) {
 		vf->close(vf);
 		used += 4 + length;
 	}
+	if (wireless) {
+		if (used + 4 + sizeof(air) > size) {
+			return false;
+		}
+		put32(out + used, (uint32_t) sizeof(air));
+		memcpy(out + used + 4, air, sizeof(air));
+	}
 	return true;
 }
 
@@ -1035,6 +1807,7 @@ RETRO_API bool retro_unserialize(const void* data, size_t size) {
 		/* A game resumed on its link screen was not just opened there: it asks again once it
 		 * leaves that screen and comes back. */
 		probeResumed();
+		soloAdapterResumed();
 		return ok;
 	}
 	const uint8_t* in = data;
@@ -1049,7 +1822,7 @@ RETRO_API bool retro_unserialize(const void* data, size_t size) {
 	if (used + 4 + first + 4 + second > size) {
 		return false;
 	}
-	detachCable();
+	unplug();
 	bool ok = true;
 	for (int i = 0; i < 2 && ok; i++) {
 		size_t length = get32(in + used);
@@ -1063,7 +1836,12 @@ RETRO_API bool retro_unserialize(const void* data, size_t size) {
 	}
 	syncFrameOffsets();
 	players[0].asleep = players[1].asleep = false;
-	attachCable();
+	/* The adapters as they were, when the state has them. */
+	if (wireless && ok && used + 4 <= size && get32(in + used) == sizeof(air)
+	    && used + 4 + sizeof(air) <= size) {
+		memcpy(air, in + used + 4, sizeof(air));
+	}
+	plugIn();
 	return ok;
 }
 

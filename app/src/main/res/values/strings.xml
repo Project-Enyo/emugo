@@ -440,6 +440,7 @@
     <string name="play_alone_again">Play alone again</string>
     <string name="notice_mgba">Two-GBA link play</string>
     <string name="license_mpl">MPL 2.0</string>
+    <string name="wireless_request_detail">%1$s is looking for a Wireless Adapter. Host for a friend, or join theirs: your game carries on from here, with an adapter for each player.</string>
     <string name="link_cable">Link cable</string>
     <string name="link_request_detail">%1$s is waiting for another Game Boy Advance. Host for a friend, or join theirs: your game carries on from here.</string>
     <string name="join_a_friend">Join a friend</string>

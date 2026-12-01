@@ -109,7 +109,7 @@ public final class CoreActivity extends Activity {
   private Runnable afterCarryState;
   /** The game's last link request: 1 for a GBA with its own cartridge, 2 for one without. */
   private int linkRequestKind;
-  private static final int LINK_CARTRIDGE = 1, LINK_NO_CARTRIDGE = 2;
+  private static final int LINK_CARTRIDGE = 1, LINK_NO_CARTRIDGE = 2, LINK_WIRELESS = 3;
   /** Chosen in Play together: player 2's GBA starts without a cartridge (single-pak games). */
   private boolean singlePakChoice;
   /**
@@ -238,7 +238,7 @@ public final class CoreActivity extends Activity {
     ownSaveStem = dualGba ? getIntent().getStringExtra("dualOwnSaveStem") : null;
     link = guest && getIntent().getBooleanExtra("netLink", false);
     scratch = guest && !(link && getIntent().getBooleanExtra("netOwnGame", false))
-        || relaunchedHost && !dualGba;
+        || relaunchedHost && DUAL_CORE.equals(getIntent().getStringExtra("core"));
     if (guest) {
       net = NetSession.current;
       if (net == null || net.closed()) {
@@ -295,7 +295,8 @@ public final class CoreActivity extends Activity {
       work.mkdirs();
       saves = info != null && info.ownSaves ? new File(work, "saves") : work;
       saves.mkdirs();
-      if (guest || dualGba) autoStates = false; // a session starts from the host's power-on
+      // A session starts from the host's power-on.
+      if (guest || dualGba || relaunchedHost) autoStates = false;
       if (!autoStates) new File(work, "state.sav").delete();
       if (soloGba) {
         // Continuing alone after a link session: the session's state, not the older resume one.
@@ -331,8 +332,12 @@ public final class CoreActivity extends Activity {
       if (soloGba) {
         setOption("emugo_dualgba_mode", "solo");
         // Known games ask the moment their link screen opens.
+        String code = gbaGameCode();
         setOption("emugo_dualgba_probe",
-            NetGame.linkMenuOnRequest(gbaGameCode()) ? "fast" : "slow");
+            NetGame.linkMenuOnRequest(code) && NetGame.wirelessCounter(code) == null
+                ? "fast" : "slow");
+        String counter = NetGame.wirelessCounter(code);
+        setOption("emugo_dualgba_wireless", counter != null ? counter : "off");
         setOption("emugo_dualgba_intro", library.get("bootIntros", true) ? "on" : "off");
       }
       if (dualLocal) {
@@ -1784,7 +1789,8 @@ public final class CoreActivity extends Activity {
     boolean fromGame = linkMenuShown;
     // Opened by the game itself: back means not now, and the game never stopped.
     pauseBack = fromGame ? () -> closePauseMenu(true) : this::showGameMenu;
-    boolean cable = "gba".equals(system) && !NetGame.gbaWirelessOnly(loadedRom);
+    boolean cable = "gba".equals(system) && !NetGame.gbaWirelessOnly(loadedRom)
+        && !(fromGame && linkRequestKind == LINK_WIRELESS);
     java.util.List<String> rows = new java.util.ArrayList<>(java.util.Arrays.asList(
         labels(R.string.nearby_wifi_direct, R.string.online_with_a_code)));
     // A friend hosts: this game is saved and the join screen opens, own game and save ready.
@@ -1805,7 +1811,9 @@ public final class CoreActivity extends Activity {
     if (fromGame) rows.add(getString(R.string.not_now));
     int singlePak = singlePakRow, notNow = notNowRow;
     pauseMenu.replacePage(getString(fromGame ? R.string.link_cable : R.string.play_together),
-        fromGame ? getString(R.string.link_request_detail, gameTitle)
+        fromGame ? getString(linkRequestKind == LINK_WIRELESS ? R.string.wireless_request_detail
+                                                              : R.string.link_request_detail,
+                       gameTitle)
             : getString(cable ? R.string.play_together_gba_detail : R.string.play_together_detail),
         rows.toArray(new String[0]), -1, (d, w) -> {
           if (w == 0) startHosting();
@@ -1825,10 +1833,14 @@ public final class CoreActivity extends Activity {
   @SuppressWarnings("unused")
   void onLinkRequest(int kind) {
     String code = gbaGameCode();
-    android.util.Log.i("EmuGo-link", "the game " + code + " is waiting for a link cable ("
-        + (kind == LINK_NO_CARTRIDGE ? "to send itself to a GBA without a cartridge"
-                                     : "for a GBA with its own cartridge") + ")");
+    android.util.Log.i("EmuGo-link", "the game " + code + (kind == LINK_WIRELESS
+        ? " is looking for a Wireless Adapter"
+        : " is waiting for a link cable ("
+            + (kind == LINK_NO_CARTRIDGE ? "to send itself to a GBA without a cartridge"
+                                         : "for a GBA with its own cartridge") + ")"));
     if (!NetGame.linkMenuOnRequest(code)) return;
+    // Emerald waits on no link screen: only its wireless counter opens the menu.
+    if (NetGame.wirelessCounter(code) != null && kind != LINK_WIRELESS) return;
     main.post(() -> {
       if (isFinishing() || menuShown || net != null || !soloGba || rewindOpen) return;
       linkRequestKind = kind;
@@ -1898,6 +1910,8 @@ public final class CoreActivity extends Activity {
       // A guest takes these from the host's setup, so both devices build the same two systems.
       setOption("emugo_dualgba_rom2",
           getIntent().getBooleanExtra("dualSinglePak", false) ? "none" : "same");
+      setOption("emugo_dualgba_link",
+          getIntent().getBooleanExtra("dualWireless", false) ? "wireless" : "cable");
       setOption("emugo_dualgba_clock", String.valueOf(System.currentTimeMillis() / 1000));
       setOption("emugo_dualgba_intro", library.get("bootIntros", true) ? "on" : "off");
     }
@@ -2784,6 +2798,8 @@ public final class CoreActivity extends Activity {
       return DUAL_CORE;
     if ("gba".equals(system)) {
       // Wireless Adapter games link in gpSP; every cable game in the two-GBA core.
+      // Wireless-only games link in gpSP; every other one in the two-GBA core, by cable or,
+      // when the game asked for its Wireless Adapter, with an adapter each.
       String wanted = NetGame.gbaWirelessOnly(loadedRom) ? NetGame.GBA_LINK_CORE
                                                          : NetGame.DUAL_GBA_CORE;
       return wanted.equals(core) ? null : wanted;
@@ -2809,6 +2825,7 @@ public final class CoreActivity extends Activity {
                          .putExtra("core", linkCore)
                          .putExtra("netHost", true)
                          .putExtra("dualCarried", carried)
+                         .putExtra("dualWireless", linkRequestKind == LINK_WIRELESS)
                          .putExtra("dualSinglePak", singlePakChoice);
     restart.removeExtra("dualLocal");
     closePauseMenu(false);

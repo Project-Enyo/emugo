@@ -509,25 +509,32 @@ final class Library {
   Uri ensureEmugo() {
     if (root == null)
       return null;
-    try {
-      Uri dir = findChild(rootDocument(), "emugo");
-      return dir != null ? dir
-                         : DocumentsContract.createDocument(context.getContentResolver(),
-                               rootDocument(), DocumentsContract.Document.MIME_TYPE_DIR, "emugo");
-    } catch (Exception e) {
-      return null;
-    }
+    return ensureChildFolder(rootDocument(), "emugo");
   }
   Uri ensureFolder(String name) {
-    Uri parent = ensureEmugo();
+    return ensureChildFolder(ensureEmugo(), name);
+  }
+
+  /**
+   * The folder name in parent, created only when parent could be listed and has none: a listing
+   * that failed once looked like a missing folder, and each attempt made another "emugo (n)"
+   * until Android refused a 33rd.
+   */
+  private Uri ensureChildFolder(Uri parent, String name) {
     if (parent == null)
       return null;
+    List<Item> items = listChildren(root, parent);
+    if (items == null)
+      return null;
+    for (Item i : items)
+      if (i.name.equalsIgnoreCase(name))
+        return i.uri;
+    android.util.Log.i("EmuGo-library", "creating " + name + " beside " + items.size() + " entries");
     try {
-      Uri existing = findChild(parent, name);
-      return existing != null ? existing
-                              : DocumentsContract.createDocument(context.getContentResolver(),
-                                    parent, DocumentsContract.Document.MIME_TYPE_DIR, name);
+      return DocumentsContract.createDocument(context.getContentResolver(), parent,
+          DocumentsContract.Document.MIME_TYPE_DIR, name);
     } catch (Exception e) {
+      android.util.Log.w("EmuGo-library", "cannot create " + name + ": " + e);
       return null;
     }
   }
@@ -555,9 +562,15 @@ final class Library {
     return childrenInTree(root, parent);
   }
   List<Item> childrenInTree(Uri tree, Uri parent) {
+    List<Item> out = listChildren(tree, parent);
+    return out != null ? out : new ArrayList<>();
+  }
+
+  /** The children of parent, or null when the listing failed (not the same as none). */
+  private List<Item> listChildren(Uri tree, Uri parent) {
     ArrayList<Item> out = new ArrayList<>();
     if (parent == null || tree == null)
-      return out;
+      return null;
     try {
       String id = parent.getPathSegments().contains("document")
           ? DocumentsContract.getDocumentId(parent)
@@ -568,11 +581,17 @@ final class Library {
                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                    DocumentsContract.Document.COLUMN_MIME_TYPE},
                null, null, null)) {
-        while (c != null && c.moveToNext())
+        if (c == null) {
+          android.util.Log.w("EmuGo-library", "no listing for " + child);
+          return null;
+        }
+        while (c.moveToNext())
           out.add(new Item(c.getString(1), c.getString(2),
               DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))));
       }
-    } catch (Exception ignored) {
+    } catch (Exception e) {
+      android.util.Log.w("EmuGo-library", "cannot list " + parent + ": " + e);
+      return null;
     }
     return out;
   }

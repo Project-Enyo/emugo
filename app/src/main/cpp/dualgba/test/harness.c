@@ -37,8 +37,16 @@ static bool env(unsigned cmd, void* data) {
 		if (!strcmp(var->key, "emugo_dualgba_rom2")) { var->value = rom2; return true; }
 		if (!strcmp(var->key, "emugo_dualgba_intro")) { var->value = "off"; return true; }
 		if (!strcmp(var->key, "emugo_dualgba_view")) { var->value = view; return true; }
+		if (!strcmp(var->key, "emugo_dualgba_link") && getenv("DUALGBA_LINK")) {
+			var->value = getenv("DUALGBA_LINK");
+			return true;
+		}
 		if (!strcmp(var->key, "emugo_dualgba_carry") && getenv("DUALGBA_CARRY")) {
 			var->value = getenv("DUALGBA_CARRY");
+			return true;
+		}
+		if (!strcmp(var->key, "emugo_dualgba_wireless") && getenv("DUALGBA_WIRELESS")) {
+			var->value = getenv("DUALGBA_WIRELESS");
 			return true;
 		}
 		if (!strcmp(var->key, "emugo_dualgba_probe") && getenv("DUALGBA_PROBE")) {

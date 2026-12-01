@@ -90,7 +90,18 @@ final class NetGame {
       java.util.Arrays.asList("AMKE", "AMKP", "AMKJ")); // Mario Kart: Super Circuit
 
   static boolean linkMenuOnRequest(String gameCode) {
-    return LINK_MENU_ON_REQUEST.contains(gameCode);
+    return LINK_MENU_ON_REQUEST.contains(gameCode) || wirelessCounter(gameCode) != null;
+  }
+
+  /**
+   * Games whose wireless counter opens the link menu, with where the game keeps its current
+   * screen routine and its overworld's ("IWRAM offset=routine", hex): an adapter check while the
+   * overworld runs is a counter's; at boot and on the main menu the game checks too. Measured.
+   */
+  static String wirelessCounter(String gameCode) {
+    // Screen routine, overworld, script engine status (a counter's check runs in a script).
+    if ("BPED".equals(gameCode)) return "22C4=08085E79,E38"; // Pokemon Smaragd (Germany)
+    return null;
   }
 
   static boolean linkSystem(String system, String core) {

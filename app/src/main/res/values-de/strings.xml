@@ -440,6 +440,7 @@
     <string name="play_alone_again">Wieder allein spielen</string>
     <string name="notice_mgba">Linkspiel mit zwei GBA</string>
     <string name="license_mpl">MPL 2.0</string>
+    <string name="wireless_request_detail">%1$s sucht einen drahtlosen Adapter. Lade jemanden ein oder tritt bei: Dein Spiel geht von hier aus weiter, mit einem Adapter für jeden.</string>
     <string name="link_cable">Linkkabel</string>
     <string name="link_request_detail">%1$s wartet auf einen zweiten Game Boy Advance. Lade jemanden ein oder tritt bei: Dein Spiel geht von hier aus weiter.</string>
     <string name="join_a_friend">Bei jemandem mitspielen</string>

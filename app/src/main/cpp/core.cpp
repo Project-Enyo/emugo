@@ -269,6 +269,7 @@ static bool environment(unsigned command, void* data) {
       }
       return true;
     case RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE:
+    case 78:  // the same interface under its current number (newer cores, gpSP among them)
       // Only the six callbacks are read: older cores end the struct there.
       if (data) memcpy(&netpacket, data, sizeof(Netpacket));
       else netpacket = Netpacket{};
