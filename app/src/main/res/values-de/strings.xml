@@ -434,4 +434,10 @@
     <string name="on_second_screen">Auf zweitem Bildschirm</string>
     <string name="second_screen_apps">Zweiter Bildschirm</string>
     <string name="second_screen_apps_detail">Öffne eine App auf dem zweiten Bildschirm. Das Spiel läuft hier weiter.</string>
+    <string name="on_this_device">Auf diesem Gerät</string>
+    <string name="player_two_without_cartridge">Spieler 2 ohne Modul</string>
+    <string name="play_together_gba_detail">Zwei verbundene Game Boy Advance: Jemand tritt über Start > Spiel beitreten bei, oder zwei Controller spielen nebeneinander auf diesem Gerät. Spieler 2 ohne Modul ist für Single-Pak-Spiele, die sich selbst über das Kabel schicken.</string>
+    <string name="play_alone_again">Wieder allein spielen</string>
+    <string name="notice_mgba">Linkspiel mit zwei GBA</string>
+    <string name="license_mpl">MPL 2.0</string>
 </resources>

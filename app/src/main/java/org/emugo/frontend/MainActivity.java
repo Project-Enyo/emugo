@@ -2209,13 +2209,14 @@ public class MainActivity extends Activity {
   private static final String[][] NOTICES = {{"EmuGo-MIT.txt", "EmuGo!"},
       {"rcheevos-MIT.txt", "rcheevos"}, {"Libretro-API.txt", "Libretro API"},
       {"Discord-SDK-third-party.txt", "Discord Social SDK"}, {"Nunito-OFL.txt", "Nunito"},
-      {"Tabler-Icons-MIT.txt", "Tabler Icons"}};
+      {"Tabler-Icons-MIT.txt", "Tabler Icons"}, {"mGBA-MPL-2.0.txt", "mGBA"}};
   private static final int[][] NOTICE_DETAILS = {{R.string.notice_emugo, R.string.license_mit},
       {R.string.notice_rcheevos, R.string.license_mit},
       {R.string.notice_libretro_api, R.string.license_mit},
       {R.string.notice_discord, R.string.license_discord_notices},
       {R.string.notice_nunito, R.string.license_ofl},
-      {R.string.notice_tabler, R.string.license_mit}};
+      {R.string.notice_tabler, R.string.license_mit},
+      {R.string.notice_mgba, R.string.license_mpl}};
   private void licenses() {
     screen = Screen.LICENSES;
     body.removeAllViews();

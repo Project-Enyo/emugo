@@ -434,4 +434,10 @@
     <string name="on_second_screen">On second screen</string>
     <string name="second_screen_apps">Second screen</string>
     <string name="second_screen_apps_detail">Open an app on the second screen. The game keeps running here.</string>
+    <string name="on_this_device">On this device</string>
+    <string name="player_two_without_cartridge">Player 2 without a cartridge</string>
+    <string name="play_together_gba_detail">Two linked Game Boy Advance systems: someone joins from Home > Join a game, or two controllers play side by side on this device. Player 2 without a cartridge is for single-pak games, which send themselves over the cable.</string>
+    <string name="play_alone_again">Play alone again</string>
+    <string name="notice_mgba">Two-GBA link play</string>
+    <string name="license_mpl">MPL 2.0</string>
 </resources>

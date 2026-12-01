@@ -194,4 +194,4 @@ EmuGo! works well with [Syncthing](https://play.google.com/store/apps/details?id
 
 ## License
 
-EmuGo! is released under the MIT License. It includes rcheevos and Tabler Icons (MIT) and the Nunito font (SIL OFL 1.1). The TechDweeb wallpapers are included with permission. Libretro cores are downloaded separately and keep their own licenses. Third-party notices are in [`notices/`](notices/) and on the OSS licenses page inside the app.
+EmuGo! is released under the MIT License. It includes rcheevos and Tabler Icons (MIT), mGBA for two-GBA link play (MPL 2.0, source in `app/src/main/cpp/third_party/mgba`) and the Nunito font (SIL OFL 1.1). The TechDweeb wallpapers are included with permission. Libretro cores are downloaded separately and keep their own licenses. Third-party notices are in [`notices/`](notices/) and on the OSS licenses page inside the app.

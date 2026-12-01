@@ -24,7 +24,7 @@ import java.util.Map;
  * the session up from {@link #current}.
  */
 final class NetSession {
-  static final int PROTOCOL = 5;
+  static final int PROTOCOL = 6;
 
   // Message types.
   static final int HELLO = 1;        // guest: protocol, player name

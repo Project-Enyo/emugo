@@ -50,34 +50,35 @@ final class NetGame {
   static final String GBA_LINK_CORE = "gpsp";
 
   /**
-   * Game codes gpSP links (its own table, gba_over.h, and its Pokemon detection): link cable
-   * modes for Pokemon Ruby/Sapphire and Advance Wars 1/2, the Wireless Adapter for the rest.
+   * GBA games that link only through the Wireless Adapter: gpSP emulates it, the two-GBA core
+   * does not. Every other GBA game links by cable in the two-GBA core.
    */
-  private static final java.util.Set<String> GBA_LINK_GAMES = new java.util.HashSet<>(
-      java.util.Arrays.asList(("AW2E,AW2P,AWRE,AWRP,AXPD,AXPE,AXPF,AXPI,AXPJ,AXPS,AXVD,AXVE,"
-          + "AXVF,AXVI,AXVJ,AXVS,B2WE,B3AE,B4UE,B4UP,B85A,B85P,BDGE,BDGP,BG3E,BKRJ,BMGD,BMGE,"
-          + "BMGF,BMGI,BMGJ,BMGP,BMGS,BMGU,BPED,BPEE,BPEF,BPEI,BPEJ,BPES,BPGD,BPGE,BPGF,BPGI,"
-          + "BPGJ,BPGS,BPRD,BPRE,BPRF,BPRI,BPRJ,BPRS,BR5E,BR6E,BRBE,BRKE,BTME,BTMJ,BTMP")
-          .split(",")));
+  private static final java.util.Set<String> GBA_WIRELESS_ONLY = new java.util.HashSet<>(
+      java.util.Arrays.asList(("B2WE,B3AE,B4UE,B4UP,B85A,B85P,BDGE,BDGP,BG3E,BKRJ,BMGD,BMGE,"
+          + "BMGF,BMGI,BMGJ,BMGP,BMGS,BMGU,BTME,BTMJ,BTMP").split(",")));
 
-  /** Whether this GBA game has a link gpSP emulates; the code is at 0xAC in the header. */
-  static boolean gbaLinkGame(java.io.File rom) {
-    if (rom == null) return false;
+  static boolean gbaWirelessOnly(java.io.File rom) {
+    String code = gbaGameCode(rom);
+    return code != null && GBA_WIRELESS_ONLY.contains(code);
+  }
+
+  private static String gbaGameCode(java.io.File rom) {
+    if (rom == null) return null;
     try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(rom, "r")) {
-      if (file.length() < 0xB0) return false;
+      if (file.length() < 0xB0) return null;
       byte[] code = new byte[4];
       file.seek(0xAC);
       file.readFully(code);
-      return GBA_LINK_GAMES.contains(new String(code, java.nio.charset.StandardCharsets.US_ASCII));
+      return new String(code, java.nio.charset.StandardCharsets.US_ASCII);
     } catch (IOException e) {
-      return false;
+      return null;
     }
   }
 
   /** Whether Play together is offered: two controllers, or a link cable the core emulates. */
   static boolean playTogether(String system, String core, java.io.File rom) {
     return twoControllers(system) || "gb".equals(system) || "gbc".equals(system)
-        || "gba".equals(system) && gbaLinkGame(rom);
+        || "gba".equals(system);
   }
 
   static boolean linkSystem(String system, String core) {
@@ -223,9 +224,20 @@ final class NetGame {
     return new File(context.getFilesDir(), "cores/net/" + name + "-" + md5 + "_libretro_android.so");
   }
 
+  /** The two-GBA link core ships inside EmuGo! itself; both players have the same build. */
+  static final String DUAL_GBA_CORE = "emugo_dualgba";
+
+  /** A core that comes with the app, or null for cores downloaded from the libretro buildbot. */
+  static File bundledCore(Context context, String name) {
+    if (!DUAL_GBA_CORE.equals(name)) return null;
+    return new File(context.getApplicationInfo().nativeLibraryDir, "lib" + name + ".so");
+  }
+
   /** The core build to run as a guest, or null when the host's must be fetched first. */
   File guestCore(Context context) {
-    File own = new File(context.getFilesDir(), "cores/" + core + "_libretro_android.so");
+    File bundled = bundledCore(context, core);
+    File own = bundled != null ? bundled
+        : new File(context.getFilesDir(), "cores/" + core + "_libretro_android.so");
     try {
       if (own.exists() && coreMd5.equals(md5(new java.io.FileInputStream(own)))) return own;
     } catch (IOException ignored) {

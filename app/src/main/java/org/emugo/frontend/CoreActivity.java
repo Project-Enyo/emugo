@@ -93,6 +93,13 @@ public final class CoreActivity extends Activity {
   private boolean guest;
   /** A host whose game restarted with the two-Game-Boy core for a session. */
   private boolean relaunchedHost;
+  /**
+   * Two linked GBAs in one core: in a session each device shows its own player's system, on one
+   * device (dualLocal) both sit side by side for two controllers.
+   */
+  private boolean dualGba, dualLocal;
+  /** Chosen in Play together: player 2's GBA starts without a cartridge (single-pak games). */
+  private boolean singlePakChoice;
   /** A link cable session (Game Boy): each device runs its own game. */
   private boolean link;
   /**
@@ -206,9 +213,11 @@ public final class CoreActivity extends Activity {
       wifi = handedWifi;
       handedWifi = null;
     }
+    dualGba = NetGame.DUAL_GBA_CORE.equals(getIntent().getStringExtra("core"));
+    dualLocal = dualGba && getIntent().getBooleanExtra("dualLocal", false);
     link = guest && getIntent().getBooleanExtra("netLink", false);
     scratch = guest && !(link && getIntent().getBooleanExtra("netOwnGame", false))
-        || relaunchedHost;
+        || relaunchedHost && !dualGba;
     if (guest) {
       net = NetSession.current;
       if (net == null || net.closed()) {
@@ -233,7 +242,8 @@ public final class CoreActivity extends Activity {
     rumble = library.get("rumble", true) ? new Rumble(this, true) : null;
     rumbleTwo = library.get("rumble", true) ? new Rumble(this, false) : null;
     Sounds.init(this);
-    nativeRewind(library.get("rewind", true));
+    nativeRewind(library.get("rewind", true)
+        && !NetGame.DUAL_GBA_CORE.equals(getIntent().getStringExtra("core")));
     applyBorders();
     DiscordPresence.avatarUrl(this); // refreshes the remembered avatar while on the main thread
     PlayerAvatar.load(this, library, frame::setAvatar);
@@ -255,13 +265,16 @@ public final class CoreActivity extends Activity {
         throw new IOException(getString(R.string.missing_game));
       // A guest plays in a scratch folder that is deleted afterwards: the host's game and saves
       // must not mix with this device's own.
+      // The two-GBA core has a folder of its own: its states hold both systems and must never
+      // meet the game's ordinary ones.
       work = scratch ? new File(getFilesDir(), "run/.netplay")
-                     : new File(getFilesDir(), "run/" + fileTitle.replaceAll("[^a-zA-Z0-9._-]", "_"));
+                     : new File(getFilesDir(), "run/" + fileTitle.replaceAll("[^a-zA-Z0-9._-]", "_")
+                         + (dualGba ? ".dualgba" : ""));
       if (scratch) deleteTree(work);
       work.mkdirs();
       saves = info != null && info.ownSaves ? new File(work, "saves") : work;
       saves.mkdirs();
-      if (guest) autoStates = false; // a session starts from the host's power-on
+      if (guest || dualGba) autoStates = false; // a session starts from the host's power-on
       if (!autoStates) new File(work, "state.sav").delete();
       // The restarted host loads its save but writes nothing back: the two-Game-Boy core keeps
       // save memory differently and must not touch the real one.
@@ -285,6 +298,7 @@ public final class CoreActivity extends Activity {
       loadedRom = rom;
       if (guest) applyHostSetup();
       else prepareBios();
+      if (dualGba) dualGbaOptions();
       try {
         prepareAssets();
       } catch (IOException e) {
@@ -295,7 +309,8 @@ public final class CoreActivity extends Activity {
         setOption("parallel-n64-gfxplugin", "angrylion");
         setOption("parallel-n64-rspplugin", "auto");
       }
-      raActive = RaBridge.prepare(this, library, system, raListener);
+      // RetroAchievements would read both GBAs as one; two-GBA play goes without.
+      raActive = !dualGba && RaBridge.prepare(this, library, system, raListener);
       suspendPoints = new SuspendPoints(this, library, work, saveStem != null ? saveStem : safeTitle());
       main.post(() -> ((ViewGroup) loading.getParent()).removeView(loading));
       preparation.close();
@@ -655,6 +670,11 @@ public final class CoreActivity extends Activity {
     }
   }
   private File downloadCore(String name) throws IOException {
+    File bundled = NetGame.bundledCore(this, name);
+    if (bundled != null) {
+      if (bundled.exists()) return bundled;
+      throw new CoreFailure(getString(R.string.could_not_start_session));
+    }
     File dir = new File(getFilesDir(), "cores");
     dir.mkdirs();
     File so = new File(dir, name + "_libretro_android.so");
@@ -1173,14 +1193,15 @@ public final class CoreActivity extends Activity {
     java.util.List<Integer> list = new ArrayList<>();
     list.add(R.string.resume_game);
     // Suspend points and rewind would pull the game away from the other player.
-    if (net == null) list.add(R.string.suspend_points);
+    if (net == null && !dualGba) list.add(R.string.suspend_points);
     list.add(R.string.take_screenshot);
     if (raActive) list.add(R.string.achievements);
     // Only where the console has a second player: two controllers, or a link cable.
     if (net != null) list.add(R.string.leave_session);
+    else if (dualLocal) list.add(R.string.play_alone_again);
     else if (NetGame.playTogether(system, getIntent().getStringExtra("core"), loadedRom))
       list.add(R.string.play_together);
-    if (!guest && NetGame.twoControllers(system)) list.add(R.string.controllers);
+    if (!guest && (NetGame.twoControllers(system) || dualLocal)) list.add(R.string.controllers);
     // The second screen is free while a game runs: an app can open there.
     if (DeviceDisplays.secondary(
             (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE)) != null)
@@ -1201,6 +1222,8 @@ public final class CoreActivity extends Activity {
         showPlayTogetherMenu();
       } else if (item == R.string.leave_session) {
         leaveSession();
+      } else if (item == R.string.play_alone_again) {
+        restartAlone();
       } else if (item == R.string.controllers) {
         showControllersMenu();
       } else if (item == R.string.achievements) {
@@ -1606,12 +1629,78 @@ public final class CoreActivity extends Activity {
 
   private void showPlayTogetherMenu() {
     pauseBack = this::showGameMenu;
+    boolean cable = "gba".equals(system) && !NetGame.gbaWirelessOnly(loadedRom);
+    java.util.List<String> rows = new java.util.ArrayList<>(java.util.Arrays.asList(
+        labels(R.string.nearby_wifi_direct, R.string.online_with_a_code)));
+    if (cable) {
+      rows.add(getString(R.string.on_this_device));
+      // Single-pak games send themselves to a GBA without a cartridge: that needs the BIOS.
+      if (hasGbaBios())
+        rows.add(getString(R.string.player_two_without_cartridge) + ": "
+            + getString(singlePakChoice ? R.string.on : R.string.off));
+    }
     pauseMenu.replacePage(getString(R.string.play_together),
-        getString(R.string.play_together_detail),
-        labels(R.string.nearby_wifi_direct, R.string.online_with_a_code), -1, (d, w) -> {
+        getString(cable ? R.string.play_together_gba_detail : R.string.play_together_detail),
+        rows.toArray(new String[0]), -1, (d, w) -> {
           if (w == 0) startHosting();
-          else startOnlineHosting();
+          else if (w == 1) startOnlineHosting();
+          else if (w == 2) restartForPair();
+          else {
+            singlePakChoice = !singlePakChoice;
+            showPlayTogetherMenu();
+          }
         });
+  }
+
+  private boolean hasGbaBios() {
+    try {
+      return library.findChild(library.findChild(library.rootDocument(), "bios"), "gba.bin") != null;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /** The two-GBA core's settings for this device: whose system, the cartridges, the clock. */
+  private void dualGbaOptions() {
+    setOption("emugo_dualgba_player", guest ? "2" : "1");
+    setOption("emugo_dualgba_view", dualLocal ? "both" : "own");
+    if (!guest) {
+      // A guest takes these from the host's setup, so both devices build the same two systems.
+      setOption("emugo_dualgba_rom2",
+          getIntent().getBooleanExtra("dualSinglePak", false) ? "none" : "same");
+      setOption("emugo_dualgba_clock", String.valueOf(System.currentTimeMillis() / 1000));
+      setOption("emugo_dualgba_intro", library.get("bootIntros", true) ? "on" : "off");
+    }
+    // Player 2 starts without a save; only the host's own save is the real one.
+    new File(work, "dualgba_other.sav").delete();
+  }
+
+  /** Two players on this device: both GBAs side by side, the second controller is player 2. */
+  private void restartForPair() {
+    Intent restart = new Intent(getIntent())
+                         .putExtra("core", NetGame.DUAL_GBA_CORE)
+                         .putExtra("dualLocal", true)
+                         .putExtra("dualSinglePak", singlePakChoice);
+    restartWith(restart);
+  }
+
+  /** Back to one GBA with the system's usual core. */
+  private void restartAlone() {
+    Library.SystemInfo systemInfo = Library.system(system);
+    Intent restart = new Intent(getIntent())
+                         .putExtra("core", systemInfo != null ? systemInfo.core : "mgba");
+    restart.removeExtra("dualLocal");
+    restart.removeExtra("dualSinglePak");
+    restartWith(restart);
+  }
+
+  private void restartWith(Intent restart) {
+    closePauseMenu(false);
+    setPaused(true);
+    nativeFlush();
+    nativeStop();
+    startActivity(restart, ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
+    finish();
   }
 
   private static final int NEARBY_PERMISSION = 41;
@@ -2269,8 +2358,12 @@ public final class CoreActivity extends Activity {
     String core = getIntent().getStringExtra("core");
     if (("gb".equals(system) || "gbc".equals(system)) && !DUAL_CORE.equals(core))
       return DUAL_CORE;
-    if ("gba".equals(system) && !NetGame.GBA_LINK_CORE.equals(core))
-      return NetGame.GBA_LINK_CORE;
+    if ("gba".equals(system)) {
+      // Wireless Adapter games link in gpSP; every cable game in the two-GBA core.
+      String wanted = NetGame.gbaWirelessOnly(loadedRom) ? NetGame.GBA_LINK_CORE
+                                                         : NetGame.DUAL_GBA_CORE;
+      return wanted.equals(core) ? null : wanted;
+    }
     return null;
   }
 
@@ -2286,7 +2379,9 @@ public final class CoreActivity extends Activity {
     hostingOnline = false;
     Intent restart = new Intent(getIntent())
                          .putExtra("core", linkCore)
-                         .putExtra("netHost", true);
+                         .putExtra("netHost", true)
+                         .putExtra("dualSinglePak", singlePakChoice);
+    restart.removeExtra("dualLocal");
     closePauseMenu(false);
     setPaused(true);
     nativeFlush();
@@ -2574,7 +2669,7 @@ public final class CoreActivity extends Activity {
    */
   private int portOf(InputDevice device) {
     // One-player consoles: every controller plays the one player.
-    if (!NetGame.twoControllers(system)) return 0;
+    if (!NetGame.twoControllers(system) && !dualLocal) return 0;
     int port = players.port(device);
     return net != null && port >= 0 ? 0 : port;
   }

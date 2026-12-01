@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(dualgba_test C)
+add_subdirectory(.. dualgba)
+target_compile_definitions(emugo_dualgba PRIVATE DUALGBA_TEST)
+add_executable(harness harness.c)
+target_link_libraries(harness PRIVATE emugo_dualgba z)
