@@ -127,7 +127,6 @@ final class Screenshots {
       if (items.size() > 1) caption.hint("L/R", activity.getString(R.string.browse));
       caption.hint("X", activity.getString(R.string.delete));
       caption.hint("Y", activity.getString(R.string.share));
-      caption.hint("B", activity.getString(R.string.back));
       new Thread(() -> {
         Bitmap bitmap = null;
         try (InputStream in = activity.getContentResolver().openInputStream(item.uri)) {

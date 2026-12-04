@@ -452,9 +452,6 @@ public class MainActivity extends Activity {
       if (secondScreenFree()) controlHints.hint("Y", getString(R.string.on_second_screen));
       return;
     }
-    controlHints.hint("DPAD", getString(R.string.move));
-    controlHints.hint("A", getString(R.string.select));
-    controlHints.hint("B", getString(R.string.back));
     controlHints.hint("ZL+ZR", getString(R.string.infocenter));
     controlHints.hint("ZL/ZR", getString(R.string.jump));
     if (screen == Screen.INFOCENTER)
