@@ -459,6 +459,78 @@ final class Library {
     put("favourites", String.join("\n", set));
     return added;
   }
+  /** Favourite Android apps, as package names; synced with the game favourites. */
+  synchronized Set<String> favouriteApps() {
+    Set<String> out = new java.util.LinkedHashSet<>();
+    for (String line : get("favouriteApps", "").split("\n"))
+      if (!line.trim().isEmpty()) out.add(line.trim());
+    return out;
+  }
+  /** Returns true when the app is a favourite afterwards. */
+  synchronized boolean toggleFavouriteApp(String pkg) {
+    Set<String> set = favouriteApps();
+    boolean added = set.add(pkg);
+    if (!added) set.remove(pkg);
+    put("favouriteApps", String.join("\n", set));
+    return added;
+  }
+  /** A copy of a synced object setting, empty when there is none. */
+  synchronized JSONObject object(String key) {
+    JSONObject value = settings.optJSONObject(key);
+    try {
+      return value == null ? new JSONObject() : new JSONObject(value.toString());
+    } catch (Exception e) {
+      return new JSONObject();
+    }
+  }
+  /**
+   * Android apps are looked up in the game databases like ROMs of a system of their own; they
+   * are not part of the library. The stem is the package, so the details stay with the app.
+   */
+  static final SystemInfo ANDROID = new SystemInfo("Android", "android", "apk");
+  static Game appGame(String pkg, String label) {
+    return new Game(ANDROID, label, label, pkg, Uri.parse("package:" + pkg));
+  }
+  static boolean isApp(Game game) {
+    return game != null && game.system == ANDROID;
+  }
+  /** The name to search the game databases for: the app's name, or the ROM's file name. */
+  static String searchName(Game game) {
+    return isApp(game) ? game.title : game.saveStem;
+  }
+  /** The game with this favourite key, if it is in the library. */
+  Game game(String key) {
+    int slash = key.indexOf('/');
+    if (slash < 0) return null;
+    SystemInfo system = system(key.substring(0, slash));
+    if (system == null) return null;
+    String stem = key.substring(slash + 1);
+    for (Game game : games(system))
+      if (game.saveStem.equals(stem)) return game;
+    return null;
+  }
+  /** The indexed files of a system, as found by the last scan. */
+  synchronized List<Item> indexed(SystemInfo system) {
+    List<Item> entries = indexedFolders.get(system.folder);
+    return entries == null ? new ArrayList<>() : new ArrayList<>(entries);
+  }
+  /** Drops deleted files from the index right away, without waiting for a rescan. */
+  void forget(SystemInfo system, Set<String> uris) {
+    Map<String, List<Item>> next;
+    synchronized (this) {
+      List<Item> entries = indexedFolders.get(system.folder);
+      if (entries == null) return;
+      List<Item> kept = new ArrayList<>();
+      for (Item item : entries)
+        if (!uris.contains(item.uri.toString())) kept.add(item);
+      next = new HashMap<>(indexedFolders);
+      next.put(system.folder, kept);
+      indexedFolders = next;
+      gameCache.remove(system.folder);
+    }
+    Uri scannedRoot = root;
+    if (scannedRoot != null) new Thread(() -> saveIndex(next, scannedRoot)).start();
+  }
   /** All favourite games that are in the library right now, sorted by title. */
   List<Game> favouriteGames() {
     Set<String> set = favourites();

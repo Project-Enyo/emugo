@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- Wi-Fi Direct for playing together nearby. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -48,6 +49,20 @@
         <package android:name="org.yuzu.yuzu_emu" />
         <package android:name="com.discord" />
         <package android:name="com.github.catfriend1.syncthingandroid" />
+        <package android:name="com.android.vending" />
+        <package android:name="org.fdroid.fdroid" />
+        <package android:name="org.fdroid.basic" />
+        <package android:name="com.looker.droidify" />
+        <package android:name="com.machiav3lli.fdroid" />
+        <package android:name="neo.store" />
+        <package android:name="com.aurora.store" />
+        <package android:name="com.aurora.store.nightly" />
+        <package android:name="app.accrescent.client" />
+        <package android:name="dev.imranr.obtainium" />
+        <package android:name="dev.imranr.obtainium.fdroid" />
+        <package android:name="com.sec.android.app.samsungapps" />
+        <package android:name="com.amazon.venezia" />
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="market" /></intent>
         <intent><action android:name="com.discord.socialsdk.rpc.IDiscordRpcService" /></intent>
         <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>

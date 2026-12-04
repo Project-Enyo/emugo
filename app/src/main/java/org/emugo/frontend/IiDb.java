@@ -184,7 +184,7 @@ final class IiDb {
         + "&candidates_per_slot=6&include=parent_metadata,game";
     path += "&preferred_region=" + encode(regionName(region));
     if (parentId != null) path += "&parent_id=" + parentId;
-    else path += "&title=" + encode(game.saveStem.replaceAll("\\s*[\\[(][^\\])]*[\\])]", "").replace('_',' ').trim());
+    else path += "&title=" + encode(Library.searchName(game).replaceAll("\\s*[\\[(][^\\])]*[\\])]", "").replace('_',' ').trim());
     JSONObject result = get(path);
     JSONObject match = result.optJSONObject("match");
     JSONObject parent = match == null ? null : match.optJSONObject("parent");

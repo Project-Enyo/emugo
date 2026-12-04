@@ -42,6 +42,8 @@ final class ControllerGlyph extends View {
         return ps ? "L1/R1" : xbox ? "LB/RB" : "L/R";
       case "ZL/ZR":
         return ps ? "L2/R2" : xbox ? "LT/RT" : "ZL/ZR";
+      case "ZL+ZR":
+        return ps ? "L2+R2" : xbox ? "LT+RT" : "ZL+ZR";
       case "START":
         return ps ? "OPTIONS" : xbox ? "MENU" : "START";
       case "SELECT":
@@ -53,7 +55,7 @@ final class ControllerGlyph extends View {
 
   /** Width in dp for a glyph drawn 24 dp high. */
   static int widthDp(String button) {
-    return button.contains("/") ? 52 : button.length() > 4 && !button.startsWith("PS_") ? 42 : 24;
+    return button.contains("/") || button.contains("+") ? 52 : button.length() > 4 && !button.startsWith("PS_") ? 42 : 24;
   }
 
   ControllerGlyph(Context context, String button, int color) {
@@ -143,6 +145,15 @@ final class ControllerGlyph extends View {
       canvas.drawRoundRect(new RectF(28, 4, 51, 20), 4, 4, paint);
       drawLabel(canvas, pair[0], 12.5f, 15, 8);
       drawLabel(canvas, pair[1], 39.5f, 15, 8);
+    } else if (button.contains("+")) {
+      // Both buttons together: two shoulder buttons joined by a plus.
+      String[] pair = button.split("\\+");
+      canvas.drawRoundRect(new RectF(1, 4, 23, 20), 4, 4, paint);
+      canvas.drawRoundRect(new RectF(29, 4, 51, 20), 4, 4, paint);
+      drawLabel(canvas, pair[0], 12, 15, 8);
+      drawLabel(canvas, pair[1], 40, 15, 8);
+      canvas.drawLine(24.5f, 12, 27.5f, 12, paint);
+      canvas.drawLine(26, 10.5f, 26, 13.5f, paint);
     } else {
       float width = getWidth() * 24f / Math.max(1, getHeight());
       canvas.drawRoundRect(new RectF(1, 4, width - 1, 20), 4, 4, paint);

@@ -87,6 +87,9 @@ public final class CoreActivity extends Activity {
   private final Players players = new Players(this::onPlayerTwo);
   private boolean firstHeld, secondHeld, comboTriggered, menuShown;
   private volatile boolean paused;
+  // Play time: counted while the core runs unpaused with EmuGo! in front.
+  private long playSince;
+  private boolean inForeground;
   private Rumble rumble, rumbleTwo;
   // Network play. net is set while a session runs (host: from the join on; guest: always).
   private volatile NetSession net;
@@ -372,6 +375,7 @@ public final class CoreActivity extends Activity {
       main.post(() -> ((ViewGroup) loading.getParent()).removeView(loading));
       preparation.close();
       coreRunning = true;
+      main.post(this::updatePlayClock);
       String error;
       try {
         if (DUAL_CORE.equals(coreName)) dualScreen(guest ? 2 : 1);
@@ -402,6 +406,7 @@ public final class CoreActivity extends Activity {
         }
       } finally {
         coreRunning = false;
+        main.post(this::updatePlayClock);
       }
       if (!error.isEmpty())
         throw new CoreFailure(error);
@@ -875,6 +880,23 @@ public final class CoreActivity extends Activity {
         + " of " + audio.getBufferCapacityInFrames() + " frames");
     if (!paused) audio.play();
   }
+  /**
+   * Starts or stops the play-time clock to match the game: running, unpaused and in front. A
+   * guest playing the host's game has no game of its own to count.
+   */
+  private void updatePlayClock() {
+    boolean running = coreRunning && !paused && inForeground && !scratch && system != null;
+    long now = android.os.SystemClock.elapsedRealtime();
+    if (running) {
+      if (playSince == 0) playSince = now;
+      return;
+    }
+    if (playSince == 0) return;
+    long millis = now - playSince;
+    playSince = 0;
+    String key = Library.gameKey(system, saveStem != null ? saveStem : safeTitle());
+    new Thread(() -> PlayHistory.addTime(library, key, millis), "EmuGo-play-time").start();
+  }
   /** Pauses the core and silences already-buffered audio at the same moment. */
   private void setPaused(boolean value) {
     NetSession session = net;
@@ -882,6 +904,7 @@ public final class CoreActivity extends Activity {
       session.send(NetSession.PAUSE, new byte[] {(byte) (value ? 1 : 0)});
     paused = value;
     nativePause(value);
+    updatePlayClock();
     for (Rumble r : new Rumble[] {rumble, rumbleTwo})
       if (r != null) r.setPaused(value);
     AudioTrack a = audio;
@@ -3187,6 +3210,8 @@ public final class CoreActivity extends Activity {
   @Override
   protected void onResume() {
     super.onResume();
+    inForeground = true;
+    updatePlayClock();
     if (raPopup != null) raPopup.activate();
     if (pausedInBackground) {
       pausedInBackground = false;
@@ -3196,6 +3221,8 @@ public final class CoreActivity extends Activity {
   @Override
   protected void onPause() {
     super.onPause();
+    inForeground = false;
+    updatePlayClock();
     if (raPopup != null) raPopup.deactivate();
     if (rewindOpen) finishRewind(REWIND_RESUME, false);
     if (coreRunning && !isFinishing() && !menuShown) {
@@ -3269,6 +3296,8 @@ public final class CoreActivity extends Activity {
   }
   @Override
   protected void onDestroy() {
+    inForeground = false;
+    updatePlayClock();
     closePauseArtwork();
     SecondScreenPicture picture = secondPicture;
     secondPicture = null;

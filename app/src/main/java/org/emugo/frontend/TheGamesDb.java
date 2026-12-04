@@ -249,6 +249,7 @@ final class TheGamesDb {
   }
   /** A ROM hash names the exact release; big disc images are left to the title search. */
   private JSONObject byHash(Library.Game game) {
+    if (Library.isApp(game)) return null;
     try {
       long size = -1;
       try (android.os.ParcelFileDescriptor fd =
@@ -376,7 +377,7 @@ final class TheGamesDb {
     }
   }
   private static String query(Library.Game game) {
-    return game.saveStem.replaceAll("\\s*[\\[(][^\\])]*[\\])]", "")
+    return Library.searchName(game).replaceAll("\\s*[\\[(][^\\])]*[\\])]", "")
         .replace('_', ' ').trim();
   }
   private static JSONObject best(JSONArray found, Library.Game game) {
@@ -519,6 +520,7 @@ final class TheGamesDb {
   /** TheGamesDB platform ids. */
   private static int systemId(String folder) {
     switch (folder) {
+      case "android": return 4916;
       case "gb": return 4; case "gbc": return 41; case "gba": return 5;
       case "nes": return 7; case "snes": return 6; case "n64": return 3;
       case "nds": return 8; case "virtualboy": return 4918; case "pokemini": return 4957;
