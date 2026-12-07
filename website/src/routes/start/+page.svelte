@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
-	import { REPO } from '#lib/content.ts';
+	import { DISCORD, REPO } from '#lib/content.ts';
 	import SplitView from '#lib/components/SplitView.svelte';
 
 	const steps = [
@@ -10,15 +10,16 @@
 		{ title: m.s_layout, detail: m.s_layout_detail },
 		{ title: m.s_bios, detail: m.s_bios_detail },
 		{ title: m.s_play, detail: m.s_play_detail },
-		{ title: m.nav_source, detail: m.src_detail, href: REPO }
+		{ title: m.nav_source, detail: m.src_detail, href: REPO, aside: 'GitHub' },
+		{ title: m.nav_discord, detail: m.discord_detail, href: DISCORD, aside: 'Discord' }
 	];
-	const last = steps.length - 1;
+	const numbered = steps.length - 2; // the links at the end are not steps
 </script>
 
 <SplitView title={m.nav_start()} section="start" count={steps.length} href={(i) => steps[i].href} onconfirm={() => false}>
 	{#snippet row(i)}
-		<span>{#if i < last}<span class="num">{i + 1}</span>{/if}{steps[i].title()}</span>
-		{#if steps[i].href}<span class="dim aside">{i === last ? 'GitHub' : '›'}</span>{/if}
+		<span>{#if i < numbered}<span class="num">{i + 1}</span>{/if}{steps[i].title()}</span>
+		{#if steps[i].href}<span class="dim aside">{steps[i].aside ?? '›'}</span>{/if}
 	{/snippet}
 	{#snippet panel(i)}
 		<p class="panel-title">{steps[i].title()}</p>

@@ -2,7 +2,7 @@
 	// Home: the app's centered list on black.
 	import { goto } from '$app/navigation';
 	import { m } from '#lib/paraglide/messages.js';
-	import { REPO, sections } from '#lib/content.ts';
+	import { DISCORD, REPO, sections } from '#lib/content.ts';
 	import { onAction } from '#lib/input.svelte.ts';
 	import { sounds } from '#lib/sounds.svelte.ts';
 	import { ui } from '#lib/ui.svelte.ts';
@@ -16,7 +16,8 @@
 			label: s.label(),
 			aside: s.id === 'download' && data.release ? `v${data.release.version}` : ''
 		})),
-		{ href: REPO, label: m.nav_source(), aside: 'GitHub' }
+		{ href: REPO, label: m.nav_source(), aside: 'GitHub' },
+		{ href: DISCORD, label: m.nav_discord(), aside: 'discord.gg' }
 	]);
 
 	const rows: HTMLAnchorElement[] = $state([]);

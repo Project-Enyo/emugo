@@ -10,6 +10,7 @@
 	"nav_systems": "Systeme",
 	"nav_together": "Zusammen spielen",
 	"nav_start": "Erste Schritte",
+	"nav_discord": "Discord",
 	"nav_source": "Quellcode",
 
 	"hint_select": "Auswählen",
@@ -98,6 +99,7 @@
 	"s_play": "Spielen",
 	"s_play_detail": "Cores werden beim ersten Spiel eines Systems geladen. Start + Select öffnet das Spielmenü.",
 
+	"discord_detail": "Auf dem Discord-Server von EmuGo! kannst du Fragen stellen, zeigen, was du spielst, und von neuen Versionen erfahren.",
 	"src_detail": "EmuGo! ist freie Software unter der MIT-Lizenz. Issues, Versionshinweise und der Quellcode liegen auf GitHub.",
 
 	"legal": "EmuGo! enthält keine Spiele und keine BIOS-Dateien. Spiel nur Spiele, die dir gehören. EmuGo! steht in keiner Verbindung zu Nintendo, Sega, Sony, Microsoft oder anderen Plattformherstellern; deren Namen und Marken gehören ihren Inhabern und dienen nur der Beschreibung der Kompatibilität. Spielgrafiken in den Screenshots gehören ihren jeweiligen Inhabern.",

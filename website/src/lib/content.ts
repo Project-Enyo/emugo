@@ -3,6 +3,7 @@ import { getLocale } from '#lib/paraglide/runtime.js';
 
 export const REPO = 'https://github.com/Project-Enyo/emugo';
 export const RELEASES = `${REPO}/releases`;
+export const DISCORD = 'https://discord.gg/ceuAqCYRRm';
 export const OBTAINIUM =
 	'https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22org.emugo.frontend%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FProject-Enyo%2Femugo%22%2C%22author%22%3A%22Project%20Enyo%22%2C%22name%22%3A%22EmuGo%21%22%7D';
 
