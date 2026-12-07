@@ -151,11 +151,15 @@
 		grid-template-columns: minmax(0, 38fr) minmax(0, 56fr);
 		gap: 6.5vw;
 		width: 100%;
+		height: 100%;
 		padding: 0 2.1vw;
 		align-items: start;
 	}
 	.list-side {
+		display: flex;
+		flex-direction: column;
 		min-width: 0;
+		max-height: 100%;
 	}
 	h1 {
 		margin: 0 0 0.9em;
@@ -164,7 +168,8 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
-		max-height: calc(100dvh - 15.5em);
+		flex: 1 1 auto;
+		min-height: 0;
 		overflow-y: auto;
 		scrollbar-width: none;
 		overscroll-behavior: contain;
@@ -184,7 +189,15 @@
 	}
 	.panel-side {
 		min-width: 0;
+		max-height: 100%;
 		padding-top: 0.15em;
+		overflow: hidden;
+	}
+	/* Keep the picture short enough that its text stays on screen. */
+	.panel-side :global(.shot) {
+		width: auto;
+		max-width: 100%;
+		max-height: calc(100dvh - 19em);
 	}
 	.inline-panel {
 		display: none;
@@ -193,7 +206,11 @@
 	@media (max-width: 899px) {
 		.split {
 			grid-template-columns: 1fr;
+			height: auto;
 			padding: 0;
+		}
+		.list-side {
+			max-height: none;
 		}
 		.list {
 			max-height: none;

@@ -95,8 +95,24 @@
 
 <style>
 	.home {
+		display: flex;
+		flex-direction: column;
 		width: min(46.3vw, 100%);
 		min-width: min(100%, 24em);
+		max-height: 100%;
+	}
+	nav {
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-width: none;
+	}
+	nav::-webkit-scrollbar {
+		display: none;
+	}
+	@media (max-width: 899px) {
+		.home {
+			max-height: none;
+		}
 	}
 	.intro {
 		display: flex;

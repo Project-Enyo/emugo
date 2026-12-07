@@ -134,7 +134,7 @@
 			background: var(--bg);
 			color: var(--fg);
 			font-family: 'Nunito', system-ui, sans-serif;
-			font-size: clamp(17px, 1.5vw, 34px);
+			font-size: clamp(15px, min(1.5vw, 2.55vh), 34px);
 			-webkit-font-smoothing: antialiased;
 			-webkit-tap-highlight-color: transparent;
 		}
@@ -240,10 +240,12 @@
 		}
 	}
 
+	/* Like the app, the screen itself never scrolls on wide screens: lists scroll inside it. */
 	.screen {
 		display: grid;
-		grid-template-rows: auto 1fr auto;
-		min-height: 100dvh;
+		grid-template-rows: auto minmax(0, 1fr) auto;
+		height: 100dvh;
+		overflow: hidden;
 		padding: 0 1.1em;
 	}
 	.status {
@@ -305,6 +307,7 @@
 		align-items: flex-start;
 		justify-content: center;
 		min-width: 0;
+		min-height: 0;
 		padding-top: 1.6em;
 	}
 	.hints {
@@ -333,6 +336,12 @@
 	@media (max-width: 899px) {
 		.hints:not(.show) {
 			display: none;
+		}
+		/* Phones scroll the page: details open under each entry there. */
+		.screen {
+			height: auto;
+			min-height: 100dvh;
+			overflow: visible;
 		}
 		main {
 			padding-top: 0.6em;
