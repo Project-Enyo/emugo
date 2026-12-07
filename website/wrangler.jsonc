@@ -1,0 +1,12 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "emugo",
+	"account_id": "c2b66bc8983304a0037bd4b6d93cb3b6",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"routes": [{ "pattern": "emugo.koyu.space", "custom_domain": true }],
+	"workers_dev": false,
+	"observability": {
+		"enabled": true
+	}
+}
