@@ -44,6 +44,39 @@ final class PlayerAvatar {
     }, "EmuGo-avatar").start();
   }
 
+  /**
+   * The current icon for a port's add-on, small enough to hand over. Blocking: like load, it asks
+   * for a fresh one, but a slow network holds the game up for two seconds at most.
+   */
+  static Bitmap current(Context context, Library library) {
+    Context app = context.getApplicationContext();
+    String source = source(app, library);
+    File file = new File(app.getFilesDir(), "avatars/" + source + ".png");
+    java.util.concurrent.FutureTask<Bitmap> fresh = new java.util.concurrent.FutureTask<>(() -> {
+      String url = url(app, library, source);
+      return url == null ? null : download(app, url, file);
+    });
+    new Thread(fresh, "EmuGo-avatar").start();
+    Bitmap image = null;
+    try {
+      image = fresh.get(2, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (Exception ignored) {
+      // Too slow or offline: the stored one.
+    }
+    return image != null ? small(image) : stored(app, library);
+  }
+
+  /** The stored icon, or the placeholder. */
+  static Bitmap stored(Context context, Library library) {
+    File file = new File(context.getFilesDir(), "avatars/" + source(context, library) + ".png");
+    Bitmap image = file.exists() ? BitmapFactory.decodeFile(file.getPath()) : null;
+    return image == null ? placeholder() : small(image);
+  }
+
+  private static Bitmap small(Bitmap image) {
+    return Bitmap.createScaledBitmap(image, 128, 128, true);
+  }
+
   /** Which account the icon comes from: the user's choice when it is signed in. */
   private static String source(Context context, Library library) {
     boolean discord = DiscordPresence.avatarUrl(context) != null;

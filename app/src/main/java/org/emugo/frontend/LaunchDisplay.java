@@ -1,9 +1,12 @@
 package org.emugo.frontend;
 
 import android.app.ActivityOptions;
+import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.window.SplashScreen;
 
 /**
  * Where the next game or app opens: normally the main screen, or the second screen when the
@@ -24,18 +27,30 @@ final class LaunchDisplay {
     pending = -1;
   }
 
+  /** Whether the next launch goes to a display the player chose. */
+  static boolean chosen() {
+    return pending >= 0 && SystemClock.uptimeMillis() <= until;
+  }
+
+  /** Starts something without an animation and, where Android allows it, without its icon. */
+  static ActivityOptions plain(Context context) {
+    ActivityOptions options = ActivityOptions.makeCustomAnimation(context, 0, 0);
+    if (Build.VERSION.SDK_INT >= 33)
+      options.setSplashScreenStyle(SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR);
+    return options;
+  }
+
   /**
-   * Options for starting `intent`: the given ones, plus the chosen display if there is one.
+   * Options for starting `intent`: no animation, and the chosen display if there is one.
    * Another display needs a task of its own.
    */
-  static Bundle prepare(Intent intent, ActivityOptions base) {
-    int display = pending;
+  static Bundle prepare(Context context, Intent intent) {
+    ActivityOptions options = plain(context);
+    if (chosen()) {
+      options.setLaunchDisplayId(pending);
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+    }
     pending = -1;
-    if (display < 0 || SystemClock.uptimeMillis() > until)
-      return base == null ? null : base.toBundle();
-    ActivityOptions options = base != null ? base : ActivityOptions.makeBasic();
-    options.setLaunchDisplayId(display);
-    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
     return options.toBundle();
   }
 

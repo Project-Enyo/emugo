@@ -388,6 +388,7 @@ final class Library {
     return system + "/" + saveStem;
   }
   static SystemInfo system(String folder) {
+    if (PORTS.folder.equals(folder)) return PORTS;
     for (SystemInfo system : SYSTEMS)
       if (system.folder.equals(folder))
         return system;
@@ -488,6 +489,11 @@ final class Library {
    * are not part of the library. The stem is the package, so the details stay with the app.
    */
   static final SystemInfo ANDROID = new SystemInfo("Android", "android", "apk");
+  /**
+   * Games that run through EmuGo!'s add-ons (see Ports). Not scanned like a system: the folder
+   * holds whole PC games, and the ports are listed before their files are there.
+   */
+  static final SystemInfo PORTS = new SystemInfo("Ports", "ports", "").ownSaves();
   static Game appGame(String pkg, String label) {
     return new Game(ANDROID, label, label, pkg, Uri.parse("package:" + pkg));
   }
@@ -539,6 +545,8 @@ final class Library {
     for (SystemInfo system : visibleSystems())
       for (Game game : games(system))
         if (set.contains(favouriteKey(game))) out.add(game);
+    for (Game game : Ports.games())
+      if (set.contains(favouriteKey(game))) out.add(game);
     out.sort((a, b) -> a.title.compareToIgnoreCase(b.title));
     return out;
   }
@@ -610,6 +618,10 @@ final class Library {
       return null;
     }
   }
+  /** A folder in the ROMs folder, created when it is missing; null when that failed. */
+  Uri ensureFolderIn(Uri parent, String name) {
+    return ensureChildFolder(parent, name);
+  }
   Uri findChild(Uri parent, String name) {
     if (parent == null)
       return null;
@@ -675,6 +687,7 @@ final class Library {
     return out;
   }
   synchronized List<Game> games(SystemInfo system) {
+    if (system == PORTS) return Ports.games();
     List<Game> cached = gameCache.get(system.folder);
     if (cached != null)
       return cached;

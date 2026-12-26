@@ -19,7 +19,12 @@
     <!-- Finding nearby hosts in Wi-Fi scans; Android only shares scan results with location access. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Only EmuGo! may start the add-ons that play ports; they are signed with the same key. -->
+    <permission android:name="org.emugo.permission.PLAY_PORT" android:protectionLevel="signature" />
+    <uses-permission android:name="org.emugo.permission.PLAY_PORT" />
     <queries>
+        <package android:name="org.emugo.port.undertale" />
+        <package android:name="org.emugo.port.celeste" />
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
         <package android:name="org.dolphinemu.dolphinemu" />
         <package android:name="org.dolphinemu.dolphinemu.mmjr" />
@@ -70,7 +75,7 @@
         <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>
     </queries>
-    <application android:allowNativeHeapPointerTagging="false" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:localeConfig="@xml/locale_config" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
+    <application android:allowNativeHeapPointerTagging="false" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:localeConfig="@xml/locale_config" android:theme="@style/EmuGoTheme" android:usesCleartextTraffic="false">
         <service android:name=".NotificationService" android:label="@string/notification_service_name" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
         </service>
@@ -79,7 +84,10 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Shows the Android game started from EmuGo! on the player's Discord profile until the launcher is back" />
         </service>
         <receiver android:name=".InstallResultReceiver" android:exported="false" />
-        <activity android:name=".CoreActivity" android:screenOrientation="unspecified" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <activity android:name=".CoreActivity" android:taskAffinity="org.emugo.frontend.game" android:autoRemoveFromRecents="true" android:screenOrientation="unspecified" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <activity android:name=".PortHostActivity" android:taskAffinity="org.emugo.frontend.game" android:autoRemoveFromRecents="true" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- Opened by the add-ons; it checks that the caller is signed like EmuGo!. -->
+        <activity android:name=".PortMenuActivity" android:taskAffinity="org.emugo.frontend.game" android:exported="true" android:excludeFromRecents="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="uiMode|screenSize|orientation|density">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>

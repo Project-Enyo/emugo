@@ -534,7 +534,7 @@ final class TheGamesDb {
       case "atari2600": return 22; case "atari7800": return 27; case "atarilynx": return 4924;
       case "colecovision": return 31; case "msx": return 4929;
       case "arcade": case "fbneo": case "cps1": case "cps2": case "cps3": return 23;
-      case "neogeo": return 24; case "dos": return 1;
+      case "neogeo": return 24; case "dos": case "ports": return 1;
       case "psx": return 10; case "psp": return 13; case "ps2": return 11;
       case "ps3": return 12; case "psvita": return 39;
       case "gc": return 2; case "wii": return 9; case "wiiu": return 38;

@@ -144,6 +144,7 @@ final class GameMenu {
       about.info(text(R.string.players), details.players);
     }
     about.heading(text(R.string.play_history));
+    boolean port = Ports.isPort(game);
     about.info(text(R.string.play_time),
         PlayHistory.formatDuration(activity, PlayHistory.playTime(library, game)));
     long last = PlayHistory.lastPlayed(library, game);
@@ -158,15 +159,19 @@ final class GameMenu {
             achievements.total));
     }
     about.heading(text(R.string.file));
-    if (files != null && files.rom != null) {
+    if (port) {
+      about.info(text(R.string.folder), Ports.folderPath(library, Ports.of(game)));
+    } else if (files != null && files.rom != null) {
       about.info(text(R.string.file_name), files.rom.name);
       if (files.rom.size > 0) about.info(text(R.string.size), size(files.rom.size));
     } else if (files == null) {
       about.info(text(R.string.file_name), text(R.string.loading));
     }
-    about.info(text(R.string.folder), folderPath(game.uri));
-    about.info(text(R.string.format), extension(files != null && files.rom != null ? files.rom.name
-                                                                                   : game.uri.getLastPathSegment()));
+    if (!port) {
+      about.info(text(R.string.folder), folderPath(game.uri));
+      about.info(text(R.string.format), extension(files != null && files.rom != null ? files.rom.name
+                                                                                     : game.uri.getLastPathSegment()));
+    }
     about.info(text(R.string.runs_on), host.emulator(game));
     about.heading(text(R.string.save_data));
     if (files == null) {
@@ -177,7 +182,8 @@ final class GameMenu {
               : files.saveTime > 0
               ? text(R.string.x_saved_y, size(files.saveSize), dateTime.format(new Date(files.saveTime)))
               : size(files.saveSize));
-      about.info(text(R.string.suspend_points),
+      if (!port)
+        about.info(text(R.string.suspend_points),
           text(R.string.n_of_n, files.suspendPoints, SuspendPoints.COUNT));
     }
     if (details != null && !details.missing && !details.description.isEmpty()) {
@@ -193,9 +199,13 @@ final class GameMenu {
       boolean hasSave = !files.saves.isEmpty() || files.ownSaves != null;
       if (hasSave)
         saves.action(text(R.string.back_up_save), text(R.string.back_up_save_detail), this::backUp);
-      saves.action(text(R.string.restore_save), text(R.string.restore_save_detail), this::restore);
-      saves.action(text(R.string.import_from_retroarch), text(R.string.import_from_retroarch_detail),
-          this::importRetroArch);
+      if (!port) {
+        saves.action(text(R.string.restore_save), text(R.string.restore_save_detail), this::restore);
+        saves.action(text(R.string.import_from_retroarch),
+            text(R.string.import_from_retroarch_detail), this::importRetroArch);
+      } else if (!hasSave) {
+        saves.note(text(R.string.none));
+      }
       if (hasSave || !files.states.isEmpty())
         saves.action(text(R.string.delete_save_data), text(R.string.delete_save_data_detail),
             this::deleteSave);
@@ -236,7 +246,21 @@ final class GameMenu {
         host.gamesChanged();
         rebuild();
       });
-    manage.action(text(R.string.delete_game), text(R.string.delete_game_detail), this::deleteGame);
+    if (port) {
+      Ports.Port info = Ports.of(game);
+      manage.action(text(R.string.port_guide), text(R.string.port_guide_detail), () -> {
+        menu.dismiss();
+        Ports.showGuide(activity, library, info);
+      });
+      if (Ports.installed(activity, info))
+        manage.action(text(R.string.port_remove_add_on), text(R.string.port_remove_add_on_detail),
+            () -> {
+              menu.dismiss();
+              Ports.uninstall(activity, info);
+            });
+    } else {
+      manage.action(text(R.string.delete_game), text(R.string.delete_game_detail), this::deleteGame);
+    }
     out.add(manage);
     return out;
   }

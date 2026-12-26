@@ -1,7 +1,6 @@
 package org.emugo.frontend;
 
 import android.app.Activity;
-import android.app.ActivityOptions;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import java.io.IOException;
@@ -556,7 +555,9 @@ final class NetJoin {
     Sounds.play(Sounds.Sound.LAUNCH);
     open = false;
     screen.closed(); // the launcher is back on Home when the game ends
-    activity.startActivity(intent, ActivityOptions.makeCustomAnimation(activity, 0, 0).toBundle());
+    intent.addFlags(GameTask.FLAGS);
+    GameTask.endRunning(activity);
+    activity.startActivity(intent, LaunchDisplay.plain(activity).toBundle());
   }
 
   private void fail(int message) {

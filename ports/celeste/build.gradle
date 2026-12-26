@@ -1,0 +1,120 @@
+import java.security.MessageDigest
+
+plugins { id 'com.android.application' }
+
+// FMOD Engine for Android, from fmod.com/download with an account of your own. It is linked at
+// build time and never part of this repository; see ports/README.md.
+def fmod = rootProject.file('.local-sdk/fmod/api')
+
+// .NET's Mono runtime (MIT), which runs the game's own Celeste.exe.
+def dotnetVersion = '10.0.14'
+def dotnetSha256 = '4c33596a1d084cae705933632528834cbcd07526a54ae30d5bf96f556c945204'
+def dotnet = layout.buildDirectory.dir('dotnet').get().asFile
+def generated = layout.buildDirectory.dir('generated/dotnet').get().asFile
+
+android {
+    namespace 'org.emugo.port.celeste'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'org.emugo.port.celeste'
+        minSdk 29
+        targetSdk 35
+        // Raise together with Celeste's version in the app's Ports.java, which asks for updates.
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake { arguments "-DFMOD_DIR=$fmod", "-DDOTNET_DIR=$dotnet/runtimes/android-arm64" }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        release {
+            // The same key as EmuGo! itself: only then may EmuGo! start the port.
+            storeFile System.getenv('SIGNING_KEYSTORE') ? file(System.getenv('SIGNING_KEYSTORE')) : null
+            storePassword System.getenv('SIGNING_STORE_PASSWORD')
+            keyAlias System.getenv('SIGNING_KEY_ALIAS') ?: 'upload'
+            keyPassword System.getenv('SIGNING_KEY_PASSWORD') ?: System.getenv('SIGNING_STORE_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('SIGNING_KEYSTORE')) signingConfig signingConfigs.release
+        }
+    }
+    // .NET looks for its native libraries in a real folder.
+    packaging { jniLibs { useLegacyPackaging = true } }
+    sourceSets.main {
+        assets.srcDir "$generated/assets"
+        jniLibs.srcDir "$generated/jniLibs"
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
+}
+
+dependencies {
+    implementation project(':ports:common')
+    implementation files("$fmod/core/lib/fmod.jar")
+}
+
+def downloadDotnet = tasks.register('downloadDotnet') {
+    def pkg = 'microsoft.netcore.app.runtime.mono.android-arm64'
+    def target = layout.buildDirectory.file("dotnet-${dotnetVersion}.nupkg").get().asFile
+    outputs.file target
+    outputs.upToDateWhen { target.isFile() }
+    doLast {
+        new URL("https://api.nuget.org/v3-flatcontainer/$pkg/$dotnetVersion/${pkg}.${dotnetVersion}.nupkg")
+                .withInputStream { input -> target.withOutputStream { it << input } }
+        def sum = MessageDigest.getInstance('SHA-256').digest(target.bytes).encodeHex().toString()
+        if (sum != dotnetSha256) {
+            target.delete()
+            throw new GradleException("The .NET runtime has the wrong checksum: $sum")
+        }
+    }
+}
+
+def unpackDotnet = tasks.register('unpackDotnet', Sync) {
+    from(zipTree(downloadDotnet.map { it.outputs.files.singleFile })) {
+        include 'runtimes/**', 'LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT'
+        exclude '**/*.a'
+    }
+    into dotnet
+}
+
+// What goes into the APK: the managed runtime as assets, its native half as libraries, and the
+// licences of everything that is linked. Mono itself comes along through CMake.
+def packDotnet = tasks.register('packDotnet', Sync) {
+    dependsOn unpackDotnet
+    into generated
+    into('jniLibs/arm64-v8a') {
+        from "$dotnet/runtimes/android-arm64/native"
+        include 'libSystem.Native.so', 'libSystem.Globalization.Native.so',
+                'libSystem.IO.Compression.Native.so', 'libmono-component-marshal-ilgen.so'
+    }
+    into("assets/dotnet/$dotnetVersion") {
+        from "$dotnet/runtimes/android-arm64/lib/net10.0"
+        from "$dotnet/runtimes/android-arm64/native"
+        include '*.dll'
+    }
+    into('assets/notices') {
+        from(dotnet) {
+            include 'LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT'
+            rename { "dotnet-$it" }
+        }
+        from('sdl/LICENSE.txt') { rename { 'SDL-LICENSE.txt' } }
+        from('fna3d/LICENSE') { rename { 'FNA3D-LICENSE.txt' } }
+        from('mojoshader/LICENSE.txt') { rename { 'MojoShader-LICENSE.txt' } }
+        from(rootProject.file('.local-sdk/fmod/LICENSE.TXT')) { rename { 'FMOD-LICENSE.txt' } }
+    }
+    doFirst {
+        if (!fmod.isDirectory())
+            throw new GradleException("FMOD Engine for Android is missing in $fmod; see ports/README.md")
+    }
+}
+
+tasks.configureEach {
+    if (name == 'preBuild' || name.startsWith('configureCMake')) dependsOn packDotnet
+}

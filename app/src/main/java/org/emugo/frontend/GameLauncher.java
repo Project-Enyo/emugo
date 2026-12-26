@@ -9,6 +9,10 @@ import android.app.Activity;
  */
 final class GameLauncher {
   static void launch(Activity activity, Library library, Library.Game game) {
+    if (Ports.isPort(game)) {
+      Ports.launch(activity, library, game);
+      return;
+    }
     PlayHistory.openedGame(library, game);
     if (game.system.core != null && library.builtIn(game.system)) {
       CoreActivity.start(activity, game);

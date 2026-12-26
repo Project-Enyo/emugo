@@ -1,0 +1,15 @@
+[submodule "ports/undertale/butterscotch"]
+	path = ports/undertale/butterscotch
+	url = https://github.com/ButterscotchRunner/Butterscotch
+[submodule "ports/celeste/sdl"]
+	path = ports/celeste/sdl
+	url = https://github.com/libsdl-org/SDL.git
+	shallow = true
+[submodule "ports/celeste/fna3d"]
+	path = ports/celeste/fna3d
+	url = https://github.com/FNA-XNA/FNA3D.git
+	shallow = true
+[submodule "ports/celeste/mojoshader"]
+	path = ports/celeste/mojoshader
+	url = https://github.com/icculus/mojoshader.git
+	shallow = true

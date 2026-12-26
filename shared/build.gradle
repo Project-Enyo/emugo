@@ -1,0 +1,13 @@
+// EmuGo!'s own look (MIT), used by the app and by the port add-ons. Nothing from an add-on's
+// engine may come in here: this code is part of EmuGo!'s APK.
+plugins { id 'com.android.library' }
+
+android {
+    namespace 'org.emugo.shared'
+    compileSdk 36
+    defaultConfig { minSdk 29 }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

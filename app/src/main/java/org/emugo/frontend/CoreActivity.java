@@ -13,6 +13,7 @@ import java.net.*;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.zip.*;
+import org.emugo.shared.Rumble;
 
 public final class CoreActivity extends Activity {
   static {
@@ -183,6 +184,29 @@ public final class CoreActivity extends Activity {
   };
   private final RaBridge.Listener raListener = this::onRaEvent;
   private volatile boolean raActive;
+  /** The two buttons that open the game menu together. */
+  static int[] menuKeys(Library library) {
+    String combo = library.get("menuCombo", "Start + Select");
+    if (combo.equals("L3 + R3"))
+      return new int[] {KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR};
+    return new int[] {KeyEvent.KEYCODE_BUTTON_SELECT,
+        combo.equals("Select + X") ? KeyEvent.KEYCODE_BUTTON_X : KeyEvent.KEYCODE_BUTTON_START};
+  }
+
+  /** The newest game screen of this process; it may be finishing. */
+  static CoreActivity latest;
+
+  /** Another game is about to start: saves and ends this one, as "Return to library" does. */
+  void endForAnother() {
+    closePauseMenu(false);
+    setPaused(true);
+    NetSession session = net;
+    if (session != null) session.leave();
+    nativeFlush();
+    nativeStop();
+    finish();
+  }
+
   static void start(Activity from, Library.Game game) {
     Intent i = new Intent(from, CoreActivity.class);
     i.putExtra("uri", game.uri.toString());
@@ -192,8 +216,11 @@ public final class CoreActivity extends Activity {
     i.putExtra("title", game.title);
     i.putExtra("fileTitle", game.fileTitle);
     i.putExtra("saveStem", game.saveStem);
+    // A task of its own, so the Home button cannot clear the game away; see GameTask.
+    i.addFlags(GameTask.FLAGS);
+    GameTask.endRunning(from);
     // No slide animation into the game; finish() does the same on the way out.
-    from.startActivity(i, LaunchDisplay.prepare(i, ActivityOptions.makeCustomAnimation(from, 0, 0)));
+    from.startActivity(i, LaunchDisplay.prepare(from, i));
   }
   @Override
   public void finish() {
@@ -207,6 +234,8 @@ public final class CoreActivity extends Activity {
   @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
+    latest = this;
+    org.emugo.shared.Splash.skip(this);
     if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     getWindow().getDecorView().setSystemUiVisibility(5894 | 1024 | 512);
@@ -252,12 +281,9 @@ public final class CoreActivity extends Activity {
       net.setInputs(CoreActivity::nativeNetRemote);
     }
     autoStates = library.autoStates(Library.gameKey(system, saveStem));
-    String combo = library.get("menuCombo", "Start + Select");
-    firstKey =
-        combo.equals("L3 + R3") ? KeyEvent.KEYCODE_BUTTON_THUMBL : KeyEvent.KEYCODE_BUTTON_SELECT;
-    secondKey = combo.equals("L3 + R3") ? KeyEvent.KEYCODE_BUTTON_THUMBR
-        : combo.equals("Select + X")    ? KeyEvent.KEYCODE_BUTTON_X
-                                        : KeyEvent.KEYCODE_BUTTON_START;
+    int[] menuKeys = menuKeys(library);
+    firstKey = menuKeys[0];
+    secondKey = menuKeys[1];
     playStarted = System.currentTimeMillis();
     updatePresence();
     setPaused(false); // a pause left over from the previous game
@@ -1420,6 +1446,7 @@ public final class CoreActivity extends Activity {
         setPaused(true);
         nativeStop();
         finish();
+        GameTask.showLibrary(this);
       } else {
         closePauseMenu(true);
       }
@@ -1474,45 +1501,7 @@ public final class CoreActivity extends Activity {
   /** Apps to open on the second screen; the game resumes here once one is chosen. */
   private void showSecondScreenApps() {
     pauseBack = this::showGameMenu;
-    android.content.pm.PackageManager pm = getPackageManager();
-    Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-    java.util.List<android.content.pm.ResolveInfo> entries = pm.queryIntentActivities(query, 0);
-    entries.removeIf(info -> info.activityInfo.packageName.equals(getPackageName()));
-    entries.sort(java.util.Comparator.comparing(
-        info -> info.loadLabel(pm).toString(), String.CASE_INSENSITIVE_ORDER));
-    String[] names = new String[entries.size()];
-    for (int i = 0; i < names.length; i++) names[i] = entries.get(i).loadLabel(pm).toString();
-    pauseMenu.replacePage(getString(R.string.second_screen_apps),
-        getString(R.string.second_screen_apps_detail), names, -1, (d, w) -> {
-          android.view.Display display = DeviceDisplays.secondary(
-              (android.hardware.display.DisplayManager) getSystemService(DISPLAY_SERVICE));
-          Intent launch = pm.getLaunchIntentForPackage(entries.get(w).activityInfo.packageName);
-          if (display == null || launch == null) {
-            PocketNotice.show(this, R.string.second_screen_unavailable);
-            return;
-          }
-          LaunchDisplay.next(display.getDisplayId());
-          Sounds.play(Sounds.Sound.SELECT);
-          closePauseMenu(true);
-          try {
-            startActivity(launch, LaunchDisplay.prepare(launch, null));
-            // Android gives the controller to the screen that opened something last; it comes
-            // back to the game, and the app stays on the second screen for touch.
-            main.postDelayed(this::takeFocusBack, 600);
-          } catch (Exception e) {
-            PocketNotice.show(this, R.string.second_screen_unavailable);
-          }
-        });
-  }
-
-  private void takeFocusBack() {
-    if (isFinishing()) return;
-    android.app.ActivityManager manager =
-        (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
-    try {
-      if (manager != null) manager.moveTaskToFront(getTaskId(), 0);
-    } catch (SecurityException ignored) {
-    }
+    SecondScreenApps.show(this, pauseMenu, () -> closePauseMenu(true));
   }
 
   /** Switch Online style: four suspend points with screenshots, the automatic state, undo. */
@@ -3309,7 +3298,11 @@ public final class CoreActivity extends Activity {
     if (wifi != null) wifi.stop();
     if (guest) NetJoin.endWifi();
     holdLowLatency(false);
-    nativeStop();
+    // Android may destroy this screen only after the next game has begun; it stopped then already.
+    if (latest == this) {
+      nativeStop();
+      latest = null;
+    }
     main.removeCallbacks(presenceTicker);
     RaBridge.detach(raListener);
     if (raPopup != null) raPopup.release();
@@ -3600,11 +3593,11 @@ public final class CoreActivity extends Activity {
       }
       if (bezelRect != null) {
         c.drawBitmap(bezel, null, bezelRect, smooth);
-      } else if (Borders.NSO.equals(borderStyle) && Borders.leavesSpace(drawn, viewWidth)) {
+      } else if (Borders.NSO.equals(borderStyle) && org.emugo.shared.NsoFrame.leavesSpace(drawn, viewWidth)) {
         // Built once per layout and drawn over the game: only its rounded window is clear.
         if (nsoFrame == null || nsoFrame.getWidth() != viewWidth
             || nsoFrame.getHeight() != viewHeight || !drawn.equals(nsoWindow)) {
-          nsoFrame = Borders.nso(viewWidth, viewHeight, drawn, avatar);
+          nsoFrame = org.emugo.shared.NsoFrame.draw(viewWidth, viewHeight, drawn, avatar);
           nsoWindow.set(drawn);
         }
         c.drawBitmap(nsoFrame, 0, 0, null);

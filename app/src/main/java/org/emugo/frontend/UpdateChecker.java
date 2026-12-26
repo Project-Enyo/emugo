@@ -232,10 +232,21 @@ final class UpdateChecker {
   }
 
   private static void download(Activity activity, Release release) {
+    download(activity, activity.getString(R.string.downloading_emugo_x, release.version),
+        release.apkUrl, release.apkSize, activity.getPackageName());
+  }
+
+  /** Downloads and installs a port's add-on (see Ports). */
+  static void downloadAddOn(Activity activity, String name, String url, String pkg) {
+    download(activity, activity.getString(R.string.downloading_x, name), url, 0, pkg);
+  }
+
+  private static void download(
+      Activity activity, String title, String url, long size, String pkg) {
     TextView progress = new TextView(activity);
     progress.setText(activity.getString(R.string.starting_download));
     Dialog dialog = new PocketDialog.Builder(activity)
-                        .setTitle(activity.getString(R.string.downloading_emugo_x, release.version))
+                        .setTitle(title)
                         .setView(progress)
                         .show();
     dialog.setCancelable(false);
@@ -245,14 +256,14 @@ final class UpdateChecker {
       dir.mkdirs();
       File[] old = dir.listFiles();
       if (old != null) for (File f : old) f.delete();
-      File apk = new File(dir, "EmuGo-" + release.version + ".apk");
+      File apk = new File(dir, pkg + ".apk");
       try {
-        HttpURLConnection c = (HttpURLConnection) new URL(release.apkUrl).openConnection();
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
         c.setRequestProperty("User-Agent", "EmuGo-Android/" + Version.name(activity));
         if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
-        long total = c.getContentLengthLong() > 0 ? c.getContentLengthLong() : release.apkSize;
+        long total = c.getContentLengthLong() > 0 ? c.getContentLengthLong() : size;
         try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(apk)) {
           byte[] buffer = new byte[65536];
           long done = 0;
@@ -270,7 +281,7 @@ final class UpdateChecker {
         }
         activity.runOnUiThread(() -> {
           dialog.dismiss();
-          install(activity, apk);
+          install(activity, apk, pkg);
         });
       } catch (Exception e) {
         apk.delete();
@@ -284,19 +295,21 @@ final class UpdateChecker {
   }
 
   private static File pendingApk;
+  private static String pendingPackage;
 
   /** Continues an install that waited for the "install unknown apps" permission. */
   static void resumePendingInstall(Activity activity) {
     File apk = pendingApk;
     if (apk != null && apk.exists() && activity.getPackageManager().canRequestPackageInstalls()) {
       pendingApk = null;
-      install(activity, apk);
+      install(activity, apk, pendingPackage);
     }
   }
 
-  private static void install(Activity activity, File apk) {
+  private static void install(Activity activity, File apk, String pkg) {
     if (!activity.getPackageManager().canRequestPackageInstalls()) {
       pendingApk = apk;
+      pendingPackage = pkg;
       new PocketDialog.Builder(activity)
           .setTitle(R.string.allow_updates)
           .setMessage(R.string.allow_updates_message)
@@ -312,7 +325,7 @@ final class UpdateChecker {
       PackageInstaller installer = activity.getPackageManager().getPackageInstaller();
       PackageInstaller.SessionParams params =
           new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-      params.setAppPackageName(activity.getPackageName());
+      params.setAppPackageName(pkg); // Android refuses an APK of another name
       params.setSize(apk.length());
       int id = installer.createSession(params);
       try (PackageInstaller.Session session = installer.openSession(id)) {

@@ -51,7 +51,8 @@ public class MainActivity extends Activity {
     CODE,
     APPS,
     RECENT,
-    HIDDEN_APPS
+    HIDDEN_APPS,
+    ADD_PORT
   }
 
   private Screen screen = Screen.HOME;
@@ -136,6 +137,7 @@ public class MainActivity extends Activity {
   @Override
   public void onCreate(Bundle b) {
     super.onCreate(b);
+    org.emugo.shared.Splash.skip(this);
     library = new Library(this);
     scraper = new TheGamesDb(library);
     iidb = new IiDb(library);
@@ -262,10 +264,27 @@ public class MainActivity extends Activity {
     if (videoWallpaper != null)
       videoWallpaper.pause();
   }
+  /** Whatever the launcher opens, apps, settings pages or stores, opens without an animation. */
+  @Override
+  public void startActivityForResult(Intent intent, int request, Bundle options) {
+    super.startActivityForResult(intent, request,
+        options != null ? options : LaunchDisplay.plain(this).toBundle());
+  }
+  private boolean openedForPage;
+  @Override
+  protected void onStop() {
+    super.onStop();
+    // Home shows this screen for a moment before the game is back: keep the library out of it.
+    if (GameTask.waiting(this)) findViewById(android.R.id.content).setAlpha(0);
+  }
   @Override
   protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
     setIntent(intent);
+    // Home and the app icon lead back to a running game; a notification opens its page here.
+    openedForPage = intent.getBooleanExtra(EXTRA_JOIN_GAME, false)
+        || intent.getBooleanExtra(UpdateChecker.EXTRA_SHOW_UPDATE, false)
+        || intent.getBooleanExtra(DiscordPresence.EXTRA_SHOW_DISCORD, false);
     handleUpdateIntent(intent);
   }
   /**
@@ -293,6 +312,19 @@ public class MainActivity extends Activity {
   protected void onResume() {
     super.onResume();
     isResumed = true;
+    boolean toGame = !openedForPage && GameTask.bringBack(this);
+    openedForPage = false;
+    if (!toGame) {
+      showLauncher();
+      return;
+    }
+    // Should Android ever refuse, the library shows after all.
+    handler.postDelayed(() -> {
+      if (isResumed) showLauncher();
+    }, 1500);
+  }
+  private void showLauncher() {
+    findViewById(android.R.id.content).setAlpha(1);
     banner.activate();
     if (videoWallpaper != null)
       videoWallpaper.resume();
@@ -311,8 +343,16 @@ public class MainActivity extends Activity {
       restoreSelection(Screen.INFOCENTER, false);
     }
     // Back from an uninstall, a store or a game: the lists show what changed.
-    if (screen == Screen.APPS || screen == Screen.RECENT || screen == Screen.FAVOURITES)
+    if (screen == Screen.APPS || screen == Screen.RECENT || screen == Screen.FAVOURITES
+        || (screen == Screen.GAMES && selected == Library.PORTS))
       refreshList(scroll.getScrollY());
+    // An add-on was just installed.
+    if (screen == Screen.ADD_PORT && publishedPorts != null) {
+      View focused = body.findFocus();
+      if (focused != null) rememberSelection(focused);
+      drawAddPort(getString(R.string.no_ports_yet));
+      restoreSelection(Screen.ADD_PORT, false);
+    }
   }
   private void refreshIndexedScreen() {
     if (isFinishing() || isDestroyed())
@@ -878,6 +918,7 @@ public class MainActivity extends Activity {
       row(R.string.join_game, "", this::joinGame);
     row("RetroAchievements", "", this::openRetroAchievements);
     row(R.string.android, "", this::openApps);
+    if (library.root != null) row(Library.PORTS.name, "", () -> showSystem(Library.PORTS));
     row(R.string.settings, "", this::settings);
   }
   private void systems() {
@@ -1069,7 +1110,8 @@ public class MainActivity extends Activity {
     screen = Screen.GAMES;
     selected = s;
     body.removeAllViews();
-    List<Library.Game> games = library.games(s);
+    boolean ports = s == Library.PORTS;
+    List<Library.Game> games = ports ? Ports.installedGames(this) : library.games(s);
     int pages = Math.max(1, (games.size() + GAMES_PER_PAGE - 1) / GAMES_PER_PAGE);
     gamePage = Math.min(gamePage, pages - 1);
     title(s.name);
@@ -1087,7 +1129,50 @@ public class MainActivity extends Activity {
       if (gamePage + 1 < pages)
         row(R.string.next_page, "", () -> turnGamePage(1));
     }
+    if (ports) row(R.string.add_game, "", this::addPort);
     syncFocusedGame();
+  }
+  private List<Ports.Published> publishedPorts;
+  /** The ports published on GitHub, to install one. */
+  private void addPort() {
+    publishedPorts = null;
+    drawAddPort(getString(R.string.loading_ports));
+    new Thread(() -> {
+      List<Ports.Published> found = null;
+      try {
+        found = Ports.published(this);
+      } catch (Exception e) {
+        android.util.Log.w("EmuGo", "Cannot load the list of ports", e);
+      }
+      List<Ports.Published> result = found;
+      handler.post(() -> {
+        if (screen != Screen.ADD_PORT || isDestroyed()) return;
+        publishedPorts = result;
+        drawAddPort(getString(result == null ? R.string.ports_not_loaded : R.string.no_ports_yet));
+        restoreSelection(Screen.ADD_PORT, false);
+      });
+    }, "EmuGo-ports").start();
+  }
+  /** The list, or the text while there is none. */
+  private void drawAddPort(String empty) {
+    screen = Screen.ADD_PORT;
+    body.removeAllViews();
+    title(R.string.add_game);
+    if (publishedPorts == null || publishedPorts.isEmpty()) {
+      message(empty);
+      return;
+    }
+    for (Ports.Published entry : publishedPorts) {
+      Ports.Port port = Ports.of(entry.game);
+      boolean installed = Ports.installed(this, port);
+      row(entry.game.title,
+          installed ? getString(R.string.port_installed)
+                    : android.text.format.Formatter.formatShortFileSize(this, entry.size),
+          () -> {
+            if (Ports.installed(this, port)) launch(entry.game);
+            else Ports.offerAddOn(this, port, entry.url);
+          });
+    }
   }
   private void turnGamePage(int direction) {
     if (selected == null)
@@ -2942,10 +3027,10 @@ public class MainActivity extends Activity {
     Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
     if (launch == null) return;
     PlayHistory.openedApp(this, pkg);
-    android.os.Bundle options = LaunchDisplay.prepare(launch, null);
-    startActivity(launch, options);
+    boolean second = LaunchDisplay.chosen();
+    startActivity(launch, LaunchDisplay.prepare(this, launch));
     // On the second screen EmuGo! stays in front, so nothing would tell when the game ends.
-    if (options != null || !appIsGame(pkg)) return;
+    if (second || !appIsGame(pkg)) return;
     DiscordPresence.playingApp(this, pkg, appLabel(pkg));
     if (DiscordPresence.awayGame() != null)
       appDetails.iconUrl(pkg, AppMenu.installer(getPackageManager(), pkg),
@@ -3207,6 +3292,7 @@ public class MainActivity extends Activity {
       return null;
     }
     @Override public String emulator(Library.Game game) {
+      if (Ports.isPort(game)) return Ports.of(game).engine;
       if (game.system.core != null && library.builtIn(game.system))
         return getString(R.string.built_in_x, game.system.core);
       ExternalEmulators.Installed app = ExternalEmulators.find(MainActivity.this, game.system);
@@ -3445,6 +3531,10 @@ public class MainActivity extends Activity {
     Screen previous = screen;
     switch (screen) {
       case GAMES:
+        // Ports open from Home, not from the library.
+        if (selected == Library.PORTS) home();
+        else systems();
+        break;
       case FAVOURITES:
         systems();
         break;
@@ -3457,6 +3547,9 @@ public class MainActivity extends Activity {
         break;
       case RECENT:
         home();
+        break;
+      case ADD_PORT:
+        showSystem(Library.PORTS);
         break;
       case HIDDEN_APPS:
         systemSettings();
@@ -3626,6 +3719,9 @@ public class MainActivity extends Activity {
         break;
       case HIDDEN_APPS:
         hiddenApps();
+        break;
+      case ADD_PORT:
+        addPort();
         break;
     }
   }

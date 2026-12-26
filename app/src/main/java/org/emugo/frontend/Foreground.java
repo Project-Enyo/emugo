@@ -37,6 +37,7 @@ final class Foreground {
     application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
       @Override
       public void onActivityResumed(Activity activity) {
+        if (port(activity)) return;
         resumed++;
         main.removeCallbacks(leave);
         if (!visible) {
@@ -46,6 +47,7 @@ final class Foreground {
       }
       @Override
       public void onActivityPaused(Activity activity) {
+        if (port(activity)) return;
         resumed = Math.max(0, resumed - 1);
         if (resumed == 0) main.postDelayed(leave, 1500);
       }
@@ -60,6 +62,11 @@ final class Foreground {
       @Override
       public void onActivityDestroyed(Activity activity) {}
     });
+  }
+
+  /** A port runs in another app; opening its menu is no return to EmuGo!. */
+  private static boolean port(Activity activity) {
+    return activity instanceof PortMenuActivity || activity instanceof PortHostActivity;
   }
 
   static boolean visible() {

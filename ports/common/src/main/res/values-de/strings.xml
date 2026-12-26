@@ -1,0 +1,11 @@
+<resources>
+    <string name="port_preparing">Wird vorbereitet…</string>
+    <string name="port_copying_x">Spieldateien werden kopiert: %d%%</string>
+    <string name="port_open_from_emugo">Starte dieses Spiel aus EmuGo!.</string>
+    <string name="port_no_files">Die Spieldateien fehlen. EmuGo! zeigt dir, wohin sie gehören.</string>
+    <string name="port_no_space_x">Nicht genug freier Speicher. Das Spiel braucht noch %s.</string>
+    <string name="port_failed_x">Das Spiel konnte nicht starten: %s</string>
+    <string name="port_crashed">es wurde unerwartet beendet</string>
+    <string name="port_screenshot_saved">Screenshot gespeichert</string>
+    <string name="port_screenshot_failed">Der Screenshot konnte nicht gespeichert werden</string>
+</resources>

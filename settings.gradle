@@ -5,3 +5,8 @@ plugins {
 dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
 rootProject.name = 'EmuGo'
 include ':app'
+include ':shared'
+// Ports: add-on apps that play a game from the player's own files. See ports/README.md.
+include ':ports:common'
+include ':ports:undertale'
+include ':ports:celeste'

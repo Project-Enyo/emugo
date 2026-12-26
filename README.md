@@ -79,6 +79,17 @@ Settings > Emulation > Built-in emulators turns the built-in emulators off for e
 
 Discs, DS games, arcade sets and DOS archives are read in place, without copying them into the app. A .cue or .gdi brings its tracks along. Arcade clones find their parent set when it sits in the same folder. ScummVM games keep their own folder with a `.scummvm` file inside. MSX and ScummVM download libretro's system files once, like cores.
 
+## Ports
+
+Ports on the Home screen lists PC games that run natively from your own files. No game files are included: you need your own copy. Add game lists the published ports and installs the add-on app that runs one. Start it, and EmuGo! creates its folder and tells you what to copy there.
+
+| Game | Folder | Files from | Runs on |
+| --- | --- | --- | --- |
+| Undertale | `ports/undertale` | the Windows or Linux version | [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) |
+| Celeste | `ports/celeste` | the version with `FNA.dll`: Linux, or Windows with the `opengl` beta selected in Steam | .NET, [SDL](https://www.libsdl.org), [FNA3D](https://github.com/FNA-XNA/FNA3D) and [FMOD Engine](https://www.fmod.com) by Firelight Technologies |
+
+The first start copies the game files into the add-on. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators. How the add-ons are built is described in [ports/README.md](ports/README.md).
+
 ## Your ROMs folder
 
 Everything EmuGo! keeps lives next to your games, so syncing one folder carries your setup to another device.
@@ -87,6 +98,7 @@ Everything EmuGo! keeps lives next to your games, so syncing one folder carries 
 ROMs/
 ├── bios/             optional BIOS files, see below
 ├── gb/ gba/ psx/ ... your games
+├── ports/            your own PC games for the ports
 └── emugo/
     ├── settings.json
     ├── saves/        battery saves, clocks, automatic states and per-game save folders

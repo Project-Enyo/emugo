@@ -1,0 +1,6 @@
+<resources>
+    <style name="PortTheme" parent="EmuGoTheme">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

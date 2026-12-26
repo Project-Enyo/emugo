@@ -33,6 +33,11 @@ final class Brightness {
     context.getSharedPreferences("local", 0).edit().putInt("brightnessLevel", next).apply();
   }
 
+  /** For a window's screenBrightness. */
+  static float value(Context context) {
+    return VALUES[level(context)];
+  }
+
   static void apply(Context context, Window window) {
     if (window == null) return;
     WindowManager.LayoutParams params = window.getAttributes();

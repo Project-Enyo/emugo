@@ -39,5 +39,6 @@ android {
     buildFeatures { buildConfig true }
 }
 dependencies {
+    implementation project(':shared')
     if (file('../.local-sdk/discord_partner_sdk.aar').exists()) implementation files('../.local-sdk/discord_partner_sdk.aar')
 }

@@ -1,4 +1,4 @@
-package org.emugo.frontend;
+package org.emugo.shared;
 
 import android.content.Context;
 import android.os.Build;
@@ -13,7 +13,7 @@ import android.view.InputDevice;
  * controller has none. Strong and weak motors map to the controller's first and second vibrator
  * when it has two; with one vibrator, or on the device motor, the stronger of the two plays.
  */
-final class Rumble {
+public final class Rumble {
   private final Vibrator deviceMotor;
   private final Object lock = new Object();
   private InputDevice device;
@@ -21,7 +21,7 @@ final class Rumble {
   private boolean paused, playing;
 
   /** deviceFallback: use the handheld's own motor when the controller has none (player 1). */
-  Rumble(Context context, boolean deviceFallback) {
+  public Rumble(Context context, boolean deviceFallback) {
     Vibrator motor = null;
     if (Build.VERSION.SDK_INT >= 31) {
       VibratorManager manager = context.getSystemService(VibratorManager.class);
@@ -33,7 +33,7 @@ final class Rumble {
   }
 
   /** The controller the player last used; rumble follows it. */
-  void useDevice(InputDevice next) {
+  public void useDevice(InputDevice next) {
     if (next == null || next.isVirtual()) return;
     synchronized (lock) {
       if (device != null && device.getId() == next.getId()) return;
@@ -43,7 +43,7 @@ final class Rumble {
     }
   }
 
-  void set(int strong, int weak) {
+  public void set(int strong, int weak) {
     synchronized (lock) {
       if (this.strong == strong && this.weak == weak) return;
       this.strong = strong;
@@ -52,14 +52,14 @@ final class Rumble {
     }
   }
 
-  void setPaused(boolean value) {
+  public void setPaused(boolean value) {
     synchronized (lock) {
       paused = value;
       applyLocked();
     }
   }
 
-  void stop() {
+  public void stop() {
     synchronized (lock) {
       strong = weak = 0;
       cancelLocked();
