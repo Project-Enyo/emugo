@@ -53,7 +53,10 @@ final class DiscordPresence {
   private static String details, state, largeImage, largeText, gamePage;
   private static long startMillis;
   // Presence is only shown while an EmuGo! activity is in front (see Foreground): a locked
-  // screen or another app clears it.
+  // screen or another app clears it. The exception is an Android game started from EmuGo!: it
+  // counts as played until an EmuGo! screen is back, whatever it does in the background.
+  private static String awayPackage;
+  private static boolean locked;
 
   private static native boolean nativeInit(long id);
   private static native void nativeGetToken(long id, String code, String verifier, String redirect);
@@ -94,7 +97,7 @@ final class DiscordPresence {
       }
       @Override
       public void onLeft() {
-        if (available && connected()) nativeClearPresence();
+        if (awayPackage == null && available && connected()) nativeClearPresence();
       }
     });
     try {
@@ -176,8 +179,49 @@ final class DiscordPresence {
     show(context, game, stateText, image, imageText, since, raPage);
   }
 
+  /** An Android game was just started from the launcher and is about to cover EmuGo!. */
+  static void playingApp(Context context, String pkg, String game) {
+    if (!available || !signedIn() || !enabled(context)) return;
+    show(context, game, context.getString(R.string.android), null, null,
+        System.currentTimeMillis(), null);
+    awayPackage = pkg;
+    locked = false;
+    AwayPresenceService.start(app);
+  }
+
+  /** The game's store icon, which may only be known once the game is already running. */
+  static void appImage(String pkg, String image) {
+    if (!pkg.equals(awayPackage)) return;
+    largeImage = image;
+    largeText = details;
+    apply(app);
+  }
+
+  /** The Android game being shown, or null. */
+  static String awayGame() {
+    return awayPackage == null ? null : details;
+  }
+
+  static void setLocked(boolean value) {
+    if (awayPackage == null || locked == value) return;
+    locked = value;
+    apply(app);
+  }
+
+  static void endAway() {
+    if (awayPackage == null) return;
+    awayPackage = null;
+    AwayPresenceService.stop(app);
+    apply(app);
+  }
+
   private static void show(Context context, String d, String s, String image, String imageText,
       long since, String page) {
+    // Any EmuGo! screen reporting its own presence means the Android game is over.
+    if (awayPackage != null) {
+      awayPackage = null;
+      AwayPresenceService.stop(app);
+    }
     gamePage = page;
     details = d;
     state = s;
@@ -189,7 +233,8 @@ final class DiscordPresence {
 
   static void apply(Context context) {
     if (!available || !connected()) return;
-    if (!Foreground.visible() || !enabled(context) || details == null) {
+    boolean showing = awayPackage != null ? !locked : Foreground.visible();
+    if (!showing || !enabled(context) || details == null) {
       nativeClearPresence();
       return;
     }

@@ -561,4 +561,7 @@
     <string name="details_refreshed">Details refreshed</string>
     <string name="options_hold_to_clear">Options, hold to clear</string>
     <string name="recent_cleared">Recent cleared</string>
+    <string name="discord_playing_channel">Playing on Discord</string>
+    <string name="discord_playing_text">Shown on your Discord profile</string>
+    <string name="discord_stop_showing">Stop showing</string>
 </resources>

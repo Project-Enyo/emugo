@@ -561,4 +561,7 @@
     <string name="details_refreshed">Details aktualisiert</string>
     <string name="options_hold_to_clear">Optionen, halten zum Leeren</string>
     <string name="recent_cleared">Liste geleert</string>
+    <string name="discord_playing_channel">Spielstatus auf Discord</string>
+    <string name="discord_playing_text">Wird in deinem Discord-Profil angezeigt</string>
+    <string name="discord_stop_showing">Nicht mehr anzeigen</string>
 </resources>

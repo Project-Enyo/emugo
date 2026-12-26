@@ -2942,7 +2942,14 @@ public class MainActivity extends Activity {
     Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
     if (launch == null) return;
     PlayHistory.openedApp(this, pkg);
-    startActivity(launch, LaunchDisplay.prepare(launch, null));
+    android.os.Bundle options = LaunchDisplay.prepare(launch, null);
+    startActivity(launch, options);
+    // On the second screen EmuGo! stays in front, so nothing would tell when the game ends.
+    if (options != null || !appIsGame(pkg)) return;
+    DiscordPresence.playingApp(this, pkg, appLabel(pkg));
+    if (DiscordPresence.awayGame() != null)
+      appDetails.iconUrl(pkg, AppMenu.installer(getPackageManager(), pkg),
+          url -> DiscordPresence.appImage(pkg, url));
   }
   /** With EmuGo! off the second screen, Y opens the highlighted game or app there instead. */
   private boolean secondScreenFree() {

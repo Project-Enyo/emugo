@@ -35,9 +35,11 @@ final class AppDetails {
     final String source, title, summary, description, developer, genre;
     final Uri icon, banner;
     final boolean missing;
+    /** The icon's address in the store; null in details cached before it was kept. */
+    final String iconUrl;
 
     Info(String source, String title, String summary, String description, String developer,
-        String genre, Uri icon, Uri banner, boolean missing) {
+        String genre, Uri icon, Uri banner, boolean missing, String iconUrl) {
       this.source = source;
       this.title = title;
       this.summary = summary;
@@ -47,6 +49,7 @@ final class AppDetails {
       this.icon = icon;
       this.banner = banner;
       this.missing = missing;
+      this.iconUrl = iconUrl;
     }
   }
 
@@ -125,6 +128,27 @@ final class AppDetails {
     });
   }
 
+  /**
+   * The web address of the app's store icon, for Discord, which cannot show local pictures. Only
+   * calls back when there is one.
+   */
+  void iconUrl(String pkg, String installer, Consumer<String> done) {
+    if (!enabled()) return;
+    work.execute(() -> {
+      try {
+        Info info = remembered(pkg);
+        if (info == null) info = read(pkg);
+        if ((info == null || info.iconUrl == null) && online()) {
+          info = fetch(pkg, installer);
+          deliver(pkg, info);
+        }
+        String url = info == null ? null : info.iconUrl;
+        if (url != null && url.startsWith("https://")) main.post(() -> done.accept(url));
+      } catch (Exception ignored) {
+      }
+    });
+  }
+
   private void deliver(String pkg, Info info) {
     synchronized (memory) {
       memory.put(pkg, info);
@@ -138,7 +162,7 @@ final class AppDetails {
     boolean fdroidFirst = installer != null && FDROID.contains(installer);
     Info info = fdroidFirst ? fdroid(pkg) : play(pkg);
     if (info == null) info = fdroidFirst ? play(pkg) : fdroid(pkg);
-    if (info == null) info = new Info("", "", "", "", "", "", null, null, true);
+    if (info == null) info = new Info("", "", "", "", "", "", null, null, true, "");
     return save(pkg, info);
   }
 
@@ -180,7 +204,8 @@ final class AppDetails {
     if (icon.contains("=")) icon = icon.substring(0, icon.indexOf('='));
     return new Info("Google Play", title, summary, description.isEmpty() ? summary : description,
         developer, genre, image(icon.isEmpty() ? null : icon + "=s512"),
-        image(banner.isEmpty() ? null : banner + "=w1280"), false);
+        image(banner.isEmpty() ? null : banner + "=w1280"), false,
+        icon.isEmpty() ? "" : icon + "=s512");
   }
 
   private Info fdroid(String pkg) throws Exception {
@@ -197,7 +222,7 @@ final class AppDetails {
     String screenshot = first(html, "<img[^>]*class=\"[^\"]*screenshot[^\"]*\"[^>]*src=\"([^\"]+)\"");
     if (screenshot.startsWith("/")) screenshot = "https://f-droid.org" + screenshot;
     return new Info("F-Droid", title, summary, description.isEmpty() ? summary : description, "",
-        "", image(icon), image(screenshot), false);
+        "", image(icon), image(screenshot), false, icon);
   }
 
   private static String first(String html, String pattern) {
@@ -284,7 +309,8 @@ final class AppDetails {
       return new Info(json.optString("source"), json.optString("title"),
           json.optString("summary"), json.optString("description"), json.optString("developer"),
           json.optString("genre"), file(json.optString("icon", "")),
-          file(json.optString("banner", "")), json.optBoolean("missing"));
+          file(json.optString("banner", "")), json.optBoolean("missing"),
+          json.has("iconUrl") ? json.optString("iconUrl") : null);
     } catch (Exception e) {
       return null;
     }
@@ -293,7 +319,8 @@ final class AppDetails {
   /** Downloads the pictures and writes the details; without a ROMs folder they stay in memory. */
   private Info save(String pkg, Info info) throws Exception {
     if (folder() == null) return new Info(info.source, info.title, info.summary,
-        info.description, info.developer, info.genre, null, null, info.missing);
+        info.description, info.developer, info.genre, null, null, info.missing,
+        info.iconUrl);
     String iconName = stem(pkg) + "-icon.png";
     String bannerName = stem(pkg) + "-banner.jpg";
     Uri icon = download(iconName, "image/png", info.icon);
@@ -306,6 +333,7 @@ final class AppDetails {
     json.put("developer", info.developer);
     json.put("genre", info.genre);
     json.put("missing", info.missing);
+    json.put("iconUrl", info.iconUrl);
     if (icon != null) json.put("icon", iconName);
     if (banner != null) json.put("banner", bannerName);
     Uri uri = create(stem(pkg) + ".json", "application/json");
@@ -313,7 +341,7 @@ final class AppDetails {
       out.write(json.toString(2).getBytes(StandardCharsets.UTF_8));
     }
     return new Info(info.source, info.title, info.summary, info.description, info.developer,
-        info.genre, icon, banner, info.missing);
+        info.genre, icon, banner, info.missing, info.iconUrl);
   }
 
   private Uri download(String name, String mime, Uri remote) {
