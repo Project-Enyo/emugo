@@ -175,9 +175,6 @@
 		.pill.active .dim {
 			color: #3d3d3d;
 		}
-		.pill:focus-visible {
-			box-shadow: 0 0 0 0.12em var(--bg), 0 0 0 0.24em var(--pill);
-		}
 		.dim {
 			color: var(--dim);
 		}

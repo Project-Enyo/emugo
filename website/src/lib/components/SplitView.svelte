@@ -149,6 +149,8 @@
 	.split {
 		display: grid;
 		grid-template-columns: minmax(0, 38fr) minmax(0, 56fr);
+		/* One row of exactly the screen's height; an automatic one grows with a long list. */
+		grid-template-rows: minmax(0, 1fr);
 		gap: 6.5vw;
 		width: 100%;
 		height: 100%;
@@ -206,6 +208,7 @@
 	@media (max-width: 899px) {
 		.split {
 			grid-template-columns: 1fr;
+			grid-template-rows: auto;
 			height: auto;
 			padding: 0;
 		}
