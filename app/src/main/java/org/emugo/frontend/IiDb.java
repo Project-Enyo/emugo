@@ -338,6 +338,18 @@ final class IiDb {
       return info;
     } catch (Exception e) { return null; }
   }
+  /** The web address of the game's cover, or "" if none was saved. Not for the main thread. */
+  String coverLink(Library.Game game) {
+    try {
+      Uri uri = file(stem(game) + ".json");
+      if (uri == null) return "";
+      return new JSONObject(new String(readLimited(
+          library.context.getContentResolver().openInputStream(uri), 1024 * 1024),
+          StandardCharsets.UTF_8)).optString("coverUrl", "");
+    } catch (Exception e) {
+      return "";
+    }
+  }
   private Info save(Library.Game game, Info info, String coverUrl, String logoUrl,
       String bannerUrl) throws Exception {
     String base = stem(game);
@@ -352,6 +364,7 @@ final class IiDb {
     json.put("publisher", info.publisher);
     json.put("missing", info.missing);
     if (cover != null) json.put("cover", base + "-cover.jpg");
+    if (coverUrl != null) json.put("coverUrl", coverUrl);
     if (logo != null) json.put("logo", base + "-logo.png");
     if (banner != null) json.put("banner", base + "-banner.jpg");
     Uri uri = create(base + ".json", "application/json");

@@ -181,7 +181,7 @@ Home > RetroAchievements opens your profile inside EmuGo!, with your points and 
 
 Settings > Integrations > Discord shows what you are playing on your Discord profile, including the RetroAchievements status line and the game's icon.
 
-Android games started from EmuGo! are shown too, until you return to EmuGo!. Apps count as games when Android says so or when you choose "Mark as game" in their Select menu. Games opened on the second screen are not shown.
+Android games started from EmuGo! and games it opens in RetroArch or a standalone emulator such as Dolphin are shown too, until you return to EmuGo!. Apps count as games when Android says so or when you choose "Mark as game" in their Select menu. Games opened on the second screen are not shown.
 
 Sign-in uses OAuth2 with PKCE, so the app holds no client secret. If you build EmuGo! under your own Discord application, enable Public Client and add this redirect URI in the developer portal:
 

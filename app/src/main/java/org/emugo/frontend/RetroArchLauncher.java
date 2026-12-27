@@ -114,8 +114,10 @@ final class RetroArchLauncher {
         .putExtra("LIBRETRO", corePath)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
     intent.setClipData(ClipData.newUri(activity.getContentResolver(), "Game", game.uri));
+    boolean second = LaunchDisplay.chosen();
     try {
       activity.startActivity(intent, LaunchDisplay.prepare(activity, intent));
+      if (!second) DiscordPresence.playingElsewhere(activity, game);
     } catch (Exception error) {
       PocketNotice.show(activity,
           activity.getString(R.string.retroarch_could_not_open_this_game_x, error.getMessage()));

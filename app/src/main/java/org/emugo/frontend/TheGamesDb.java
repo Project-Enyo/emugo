@@ -472,6 +472,30 @@ final class TheGamesDb {
       return info;
     } catch (Exception e) { return null; }
   }
+  /**
+   * The web address of the game's cover, or "". Covers saved before the address was kept with them
+   * are looked up once. Blocks, so not for the main thread.
+   */
+  String coverLink(Library.Game game) {
+    try {
+      Uri uri = file(fileStem(game) + ".json");
+      if (uri == null) return "";
+      JSONObject json = new JSONObject(new String(readLimited(
+          library.context.getContentResolver().openInputStream(uri), 1024 * 1024),
+          StandardCharsets.UTF_8));
+      if (json.has("coverUrl")) return json.optString("coverUrl", "");
+      int id = json.optInt("id");
+      if (id <= 0 || json.optBoolean("missing") || !configured() || !online()) return "";
+      String link = images(id)[0];
+      json.put("coverUrl", link);
+      try (OutputStream out = library.context.getContentResolver().openOutputStream(uri, "wt")) {
+        out.write(json.toString(2).getBytes(StandardCharsets.UTF_8));
+      }
+      return link;
+    } catch (Exception e) {
+      return "";
+    }
+  }
   private Info save(Library.Game game, Info info, int id, boolean chosen, String coverUrl,
       String logoUrl, String bannerUrl)
       throws Exception {
@@ -494,6 +518,7 @@ final class TheGamesDb {
     json.put("players", info.players);
     json.put("missing", info.missing);
     if (cover != null) json.put("cover", coverName);
+    if (coverUrl != null) json.put("coverUrl", coverUrl);
     if (logo != null) json.put("logo", logoName);
     if (banner != null) json.put("banner", bannerName);
     Uri uri = create(fileStem(game) + ".json", "application/json");

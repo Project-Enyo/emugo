@@ -141,6 +141,8 @@ final class ExternalEmulators {
     android.os.Bundle options = LaunchDisplay.prepare(activity, intent);
     try {
       activity.startActivity(intent, options);
+      // On the second screen EmuGo! stays in front, so nothing would tell when the game ends.
+      if (!second) DiscordPresence.playingElsewhere(activity, game);
     } catch (Exception e) {
       Intent fallback = activity.getPackageManager().getLaunchIntentForPackage(pkg);
       if (fallback != null) {

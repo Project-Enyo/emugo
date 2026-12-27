@@ -53,8 +53,8 @@ final class DiscordPresence {
   private static String details, state, largeImage, largeText, gamePage;
   private static long startMillis;
   // Presence is only shown while an EmuGo! activity is in front (see Foreground): a locked
-  // screen or another app clears it. The exception is an Android game started from EmuGo!: it
-  // counts as played until an EmuGo! screen is back, whatever it does in the background.
+  // screen or another app clears it. The exception is an Android game, a port or a game in another
+  // emulator started from EmuGo!: it counts as played until an EmuGo! screen is back, whatever it does in the background.
   private static String awayPackage;
   private static boolean locked;
 
@@ -193,9 +193,36 @@ final class DiscordPresence {
     show(context, game, stateText, image, imageText, since, raPage);
   }
 
+  /** A game was just handed to a standalone emulator or RetroArch, which covers EmuGo! now. */
+  static void playingElsewhere(Context context, Library.Game game) {
+    String key = game.uri.toString();
+    playingApp(context, key, game.title, game.system.name);
+    if (!key.equals(awayPackage)) return;
+    new Thread(() -> {
+      Library library = new Library(app);
+      TheGamesDb gamesDb = new TheGamesDb(library);
+      IiDb iidb = new IiDb(library);
+      try {
+        String link = gamesDb.coverLink(game);
+        if (!usable(link)) link = iidb.coverLink(game);
+        if (!usable(link)) return;
+        String cover = link;
+        main.post(() -> appImage(key, cover));
+      } finally {
+        gamesDb.close();
+        iidb.close();
+      }
+    }, "EmuGo-discord-cover").start();
+  }
+
+  /** Discord takes image addresses of up to 256 characters. */
+  private static boolean usable(String link) {
+    return link.startsWith("https://") && link.length() <= 256;
+  }
+
   /**
-   * An Android game or a port was just started from the launcher and is about to cover EmuGo!;
-   * section is where it is found there.
+   * A game outside EmuGo! was just started from the launcher and is about to cover it; pkg is the
+   * app's package or, for a game in an emulator, the game's address. section is where it is found.
    */
   static void playingApp(Context context, String pkg, String game, String section) {
     if (!available || !signedIn() || !enabled(context)) return;
@@ -214,7 +241,7 @@ final class DiscordPresence {
     apply(app);
   }
 
-  /** The Android game being shown, or null. */
+  /** The game outside EmuGo! being shown, or null. */
   static String awayGame() {
     return awayPackage == null ? null : details;
   }
@@ -234,7 +261,7 @@ final class DiscordPresence {
 
   private static void show(Context context, String d, String s, String image, String imageText,
       long since, String page) {
-    // Any EmuGo! screen reporting its own presence means the Android game is over.
+    // Any EmuGo! screen reporting its own presence means the game outside is over.
     if (awayPackage != null) {
       awayPackage = null;
       AwayPresenceService.stop(app);

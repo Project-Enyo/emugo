@@ -15,8 +15,8 @@ import android.os.Build;
 import android.os.IBinder;
 
 /**
- * Keeps EmuGo! connected to Discord while an Android game it launched is in front; without it
- * Android would freeze the process. Runs until the launcher reappears or the player taps "Stop
+ * Keeps EmuGo! connected to Discord while an Android game, a port or another emulator it launched
+ * is in front; without it Android would freeze the process. Runs until the launcher reappears or the player taps "Stop
  * showing", and hides the game while the screen is locked.
  */
 public final class AwayPresenceService extends Service {
