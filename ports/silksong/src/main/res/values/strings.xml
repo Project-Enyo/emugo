@@ -1,0 +1,11 @@
+<resources>
+    <string name="silksong_unpacking_x">Setting up Unity from your package: %d%%\nThis happens only once.</string>
+    <string name="silksong_building">Setting up the game…</string>
+    <string name="silksong_no_package">Unity\'s Android package is missing. Put %s next to the game files. EmuGo!\'s README says where to get it.</string>
+    <string name="silksong_incomplete_package">the Unity package is not complete. Wait until it is copied, or copy it again.</string>
+    <string name="silksong_wrong_package">this Unity package is a different version. The game needs %s.</string>
+    <string name="silksong_not_linux">these are not the files of the Linux version, or some are missing.</string>
+    <string name="silksong_other_unity">this version of the game was made with another Unity version than %s, which this add-on is for.</string>
+    <!-- Looked up by the Unity player by this name. -->
+    <string name="game_view_content_description" translatable="false">Hollow Knight: Silksong</string>
+</resources>

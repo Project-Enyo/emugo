@@ -1,0 +1,74 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'org.emugo.port.silksong'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'org.emugo.port.silksong'
+        minSdk 29
+        targetSdk 35
+        // Raise together with Silksong's version in the app's Ports.java, which asks for updates.
+        versionCode 1
+        versionName '1.0'
+        // Unity runs C# programs without translating them first only on 32-bit Android.
+        ndk { abiFilters 'armeabi-v7a' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        release {
+            // The same key as EmuGo! itself: only then may EmuGo! start the port.
+            storeFile System.getenv('SIGNING_KEYSTORE') ? file(System.getenv('SIGNING_KEYSTORE')) : null
+            storePassword System.getenv('SIGNING_STORE_PASSWORD')
+            keyAlias System.getenv('SIGNING_KEY_ALIAS') ?: 'upload'
+            keyPassword System.getenv('SIGNING_KEY_PASSWORD') ?: System.getenv('SIGNING_STORE_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('SIGNING_KEYSTORE')) signingConfig signingConfigs.release
+        }
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
+    sourceSets.main { assets.srcDir layout.buildDirectory.dir('generated/managed').get().asFile }
+}
+
+configurations { r8Licence }
+
+dependencies {
+    r8Licence('com.android.tools:r8:9.5.39') { transitive = false }
+    implementation project(':ports:common')
+    // Turns the Java half of the player's Unity package into what Android runs, on the device.
+    implementation 'com.android.tools:r8:9.5.39'
+}
+
+// The C# half, which runs inside the game. It is compiled against stubs of our own that only name
+// what it uses of Unity and the game, so neither is needed for the build.
+def managed = layout.buildDirectory.dir('managed').get().asFile
+def buildManaged = tasks.register('buildManaged', Exec) {
+    def local = new File(System.getProperty('user.home'), '.dotnet/dotnet')
+    inputs.dir 'src/main/managed'
+    outputs.dir managed
+    environment 'DOTNET_CLI_TELEMETRY_OPTOUT', '1'
+    commandLine System.getenv('DOTNET') ?: local.isFile() ? local.path : 'dotnet', 'build',
+            file('src/main/managed/EmuGo.Silksong.csproj').path, '-c', 'Release', '--nologo', '-v', 'quiet',
+            '--artifacts-path', managed.path
+}
+def packManaged = tasks.register('packManaged', Sync) {
+    from(buildManaged) {
+        include 'bin/EmuGo.Silksong/release/EmuGo.Silksong.dll'
+        eachFile { it.path = it.name }
+    }
+    into('notices') {
+        from({ zipTree(configurations.r8Licence.singleFile) }) {
+            include 'LICENSE'
+            rename { 'R8-LICENSE.txt' }
+        }
+    }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir('generated/managed')
+}
+tasks.configureEach { if (name == 'preBuild') dependsOn packManaged }

@@ -88,12 +88,15 @@ Ports on the Home screen lists games that run natively from your own files. No g
 | Undertale | `ports/undertale` | the Windows or Linux version | [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) |
 | Celeste | `ports/celeste` | the version with `FNA.dll`: Linux, or Windows with the `opengl` beta selected in Steam | .NET, [SDL](https://www.libsdl.org), [FNA3D](https://github.com/FNA-XNA/FNA3D) and [FMOD Engine](https://www.fmod.com) by Firelight Technologies |
 | Stardew Valley | `ports/stardew` | version 1.6, tested with the Linux version | .NET, [SDL](https://www.libsdl.org) and [OpenAL Soft](https://openal-soft.org) |
+| Hollow Knight: Silksong | `ports/silksong` | the Linux version, and Unity's Android package, see below | Unity 6, from your own package |
 | Super Mario 64 | `ports/mario64` or `n64` | your ROM, US or Japanese version, as `.z64`, `.n64`, `.v64` or `.zip` | [Ghostship](https://github.com/HarbourMasters/Ghostship) |
 | wipEout | `ports/wipeout` | the game data for wipeout-rewrite: the folder `wipeout` | [wipeout-rewrite](https://github.com/phoboslab/wipeout-rewrite) |
 
-The first start copies the game files into the add-on. Super Mario 64 is created from your ROM on the device at that point, which takes a moment. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators.
+The first start copies the game files into the add-on. Silksong is too big for that: all but its small files are read where they are. Super Mario 64 is created from your ROM on the device at that point, which takes a moment. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators.
 
 Stardew Valley can be played by touch, and by several people: up to four on one screen, for example on a TV, where Start on another controller joins, and with a friend on another device through Play together in the game menu, nearby or with a code. A farm needs a cabin for each guest; Co-op > Host starts one that has them.
+
+Silksong is a Unity game, and the add-on contains nothing of Unity. Download Unity's Android package yourself, under Unity's terms, and put it unopened next to the game files: `UnitySetup-Android-Support-for-Editor-6000.0.61f1.pkg`, which Unity's [download archive](https://unity.com/releases/editor/archive) offers for version 6000.0.61f1 as Android Build Support for macOS or Linux. The first start takes what the game needs out of it. The game runs in 720p with the lowest graphics settings, which you can raise in its video options. It needs a device that can run 32-bit apps and is tested with a Qualcomm chip.
 
 How the add-ons are built is described in [ports/README.md](ports/README.md).
 

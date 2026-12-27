@@ -10,6 +10,7 @@ Each port is an app of its own that EmuGo! installs and starts. That keeps EmuGo
 | `undertale` | an Android host for [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch), which is included as a submodule | AGPL-3.0, see `undertale/LICENSE` |
 | `celeste` | an Android host that runs the game's own `Celeste.exe` with .NET, on SDL, [FNA3D](https://github.com/FNA-XNA/FNA3D) and [MojoShader](https://github.com/icculus/mojoshader), included as submodules | MIT; it links FMOD Engine, which has its own licence |
 | `stardew` | an Android host that runs the game's own `Stardew Valley.dll` with .NET, on SDL, OpenAL Soft and [LZ4](https://github.com/lz4/lz4), included as submodules | MIT |
+| `silksong` | an Android host that runs the player's own copy of Hollow Knight: Silksong on Unity's Android player, which comes from a package that players download themselves; [R8](https://r8.googlesource.com/r8) converts its Java part on the device | MIT, R8 is BSD-3-Clause; it contains nothing of Unity or the game |
 | `mario64` | an Android host for [Ghostship](https://github.com/HarbourMasters/Ghostship), included as a submodule | MIT |
 | `wipeout` | an Android host for [wipeout-rewrite](https://github.com/phoboslab/wipeout-rewrite), included as a submodule | the host is MIT; wipeout-rewrite states no licence, so settle that before you pass on an APK |
 | `sdl` | [SDL](https://github.com/libsdl-org/SDL), a submodule used by all ports but Undertale | zlib |
@@ -23,7 +24,7 @@ No port contains game files, and none may ever be added to this repository or to
 
 ```sh
 git submodule update --init --recursive --depth 1
-./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:mario64:assembleRelease :ports:wipeout:assembleRelease
+./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:silksong:assembleRelease :ports:mario64:assembleRelease :ports:wipeout:assembleRelease
 ```
 
 Celeste also needs FMOD Engine for Android, which is not part of this repository. Download it from [fmod.com/download](https://www.fmod.com/download) with an account of your own (built with 2.03.16) and unpack it once:
@@ -34,6 +35,8 @@ tar -xzf fmodstudioapi20316android.tar.gz -C .local-sdk/fmod --strip-components=
 ```
 
 Read FMOD's licence before you pass on an APK that contains it. The .NET runtime is downloaded by the build and checked against a fixed checksum.
+
+Silksong needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 for its C# half: `dotnet` in the `PATH` or in `~/.dotnet`, or its path in the variable `DOTNET`.
 
 Super Mario 64 needs CMake 3.31.6 from the Android SDK, and its first build downloads the libraries that Ghostship uses.
 
@@ -71,6 +74,16 @@ EmuGo! only starts add-ons that are signed with its own key, as it lends them th
 ## How Stardew Valley runs
 
 The same way, with the player's unchanged `Stardew Valley.dll`. In `stardew/src/main/cpp`, `native.c` answers its native calls, `gl.c` turns the desktop's OpenGL into OpenGL ES 3, and `menus.c` changes a few menus in memory: no Exit, no window settings, and the on-screen keyboard also for a finger. `touch.c` makes a mouse and a stick of the fingers. `together.c` opens the host's farm and shows its cabins to the guest; the rest is the game's own LAN mode. `splitscreen.c` hands controllers to the game's own split screen.
+
+## How Silksong runs
+
+The game was made with Unity 6000.0.61f1 for Linux, and all its code is C#. So it runs on Unity's own Android player of the same version, without emulation. Unity runs C# as it is only on 32-bit Android, which is why the add-on is 32-bit.
+
+Neither the repository nor the add-on contains anything of Unity. At the first start `UnityPackage` takes the player out of the Android package that players download from Unity, turns its Java part into a dex file with D8, and changes two places in that copy of `libunity.so`: it accepts files made for Linux, and looks for the game's big files in a folder. `GameData` then puts the small files of the game into an archive that stands in for the APK of a Unity game, with Android's version of Unity's C# modules.
+
+`SilksongActivity` answers Unity's questions for its paths. The big files, 9 GB, stay in the ROMs folder, where Android gives an app no paths: `silksong.c` redirects Unity's calls to `open()` and `stat()` for them to the files that EmuGo! lends.
+
+`managed` is a small C# library that the game loads as one of its own. `Pad.cs` hands it the controller, rumble and the resolution, and `Menus.cs` leaves out what makes no sense on a handheld: Quit, the keyboard and the display settings. It is compiled against `managed/stubs`, which only name the few classes that it uses.
 
 ## How Super Mario 64 runs
 

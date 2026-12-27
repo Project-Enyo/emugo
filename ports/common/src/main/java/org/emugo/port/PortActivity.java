@@ -138,12 +138,23 @@ public abstract class PortActivity extends Activity {
   /** Stick and D-pad movement while the game has the input. */
   protected abstract boolean onMotion(MotionEvent event);
 
+  /**
+   * The player's folder itself, for files that wanted() leaves out because they are too big to copy;
+   * in the background, before prepareGame. Not called for a port that takes a single ROM.
+   */
+  protected void playerFiles(PlayerFiles files) throws Exception {}
+
   /** Whatever has to happen between copying the files and the game's start; in the background. */
   protected void prepareGame(File files) throws Exception {}
 
   /** What the player reads while prepareGame runs. */
   protected final void preparing(int text) {
     runOnUiThread(() -> message(texts.getString(text)));
+  }
+
+  /** The same with a percentage in the text. */
+  protected final void preparing(int text, int percent) {
+    runOnUiThread(() -> message(texts.getString(text, percent)));
   }
 
   /** A message of the port in the player's language. */
@@ -242,6 +253,7 @@ public abstract class PortActivity extends Activity {
         else if (markers().length == 0) Files.createDirectories(gameFolder.toPath());
         else GameFiles.sync(tree, files, markers(), this::wanted, gameFolder, copying);
         saves.sync();
+        if (files != null) playerFiles(new PlayerFiles(tree, files, markers()));
         prepareGame(gameFolder);
         runOnUiThread(() -> {
           if (isFinishing() || isDestroyed()) return;
@@ -491,7 +503,8 @@ public abstract class PortActivity extends Activity {
 
   private void saveScreenshot(Bitmap picture) {
     Uri folder = uri(EXTRA_SCREENSHOTS);
-    String title = getIntent().getStringExtra(EXTRA_TITLE);
+    // Android allows no colon in a file's name.
+    String title = String.valueOf(getIntent().getStringExtra(EXTRA_TITLE)).replace(":", "");
     shots.execute(() -> {
       int message = R.string.port_screenshot_failed;
       if (folder != null && picture != null) {

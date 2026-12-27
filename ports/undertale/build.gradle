@@ -1,5 +1,7 @@
 plugins { id 'com.android.application' }
 
+def generated = layout.buildDirectory.dir('generated/notices').get().asFile
+
 android {
     namespace 'org.emugo.port.undertale'
     compileSdk 36
@@ -38,7 +40,19 @@ android {
             if (System.getenv('SIGNING_KEYSTORE')) signingConfig signingConfigs.release
         }
     }
+    sourceSets.main.assets.srcDir generated
     externalNativeBuild { cmake { path 'butterscotch/CMakeLists.txt' } }
 }
 
 dependencies { implementation project(':ports:common') }
+
+def packNotices = tasks.register('packNotices', Sync) {
+    into generated
+    into('notices') {
+        from('LICENSE') { rename { 'AGPL-3.0.txt' } }
+        from('butterscotch/vendor/box2d/LICENSE') { rename { 'Box2D-LICENSE.txt' } }
+        from('butterscotch/vendor/miniz/LICENSE') { rename { 'miniz-LICENSE.txt' } }
+    }
+}
+
+tasks.configureEach { if (name == 'preBuild') dependsOn packNotices }

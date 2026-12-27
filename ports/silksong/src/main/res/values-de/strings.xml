@@ -1,0 +1,9 @@
+<resources>
+    <string name="silksong_unpacking_x">Unity wird aus deinem Paket eingerichtet: %d%%\nDas passiert nur einmal.</string>
+    <string name="silksong_building">Das Spiel wird eingerichtet…</string>
+    <string name="silksong_no_package">Unitys Android-Paket fehlt. Lege %s neben die Spieldateien. Woher du es bekommst, steht im README von EmuGo!.</string>
+    <string name="silksong_incomplete_package">Das Unity-Paket ist unvollständig. Warte, bis es fertig kopiert ist, oder kopiere es noch einmal.</string>
+    <string name="silksong_wrong_package">Dieses Unity-Paket hat eine andere Version. Das Spiel braucht %s.</string>
+    <string name="silksong_not_linux">Das sind nicht die Dateien der Linux-Version, oder es fehlen welche.</string>
+    <string name="silksong_other_unity">Diese Version des Spiels wurde mit einer anderen Unity-Version als %s gemacht, für die dieses Add-on gedacht ist.</string>
+</resources>

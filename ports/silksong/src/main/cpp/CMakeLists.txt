@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(silksong C)
+add_library(emugo_silksong SHARED silksong.c)
+target_compile_options(emugo_silksong PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
+target_link_libraries(emugo_silksong log)

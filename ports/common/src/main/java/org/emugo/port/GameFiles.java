@@ -104,7 +104,7 @@ final class GameFiles {
   }
 
   /** The folder with a marker in it, however deep the player copied the game. */
-  private static List<Tree.Doc> findRoot(Tree tree, Uri folder, String[] markers, int depth)
+  static List<Tree.Doc> findRoot(Tree tree, Uri folder, String[] markers, int depth)
       throws IOException {
     List<Tree.Doc> docs = tree.list(folder);
     for (Tree.Doc doc : docs)

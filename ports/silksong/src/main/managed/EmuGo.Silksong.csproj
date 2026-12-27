@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <!-- Only names and signatures; the player's own files take their place in the game. -->
+    <ProjectReference Include="stubs/*/*.csproj" Private="false" />
+  </ItemGroup>
+</Project>

@@ -35,6 +35,8 @@ final class Ports {
 
   static final class Port {
     final String title, folder, pkg, activity, engine;
+    /** The title as the name of a file or folder, where Android allows no colon. */
+    final String fileName;
     /** The add-on version this EmuGo! was made for; an older one is updated first. */
     final int version;
     /**
@@ -58,6 +60,7 @@ final class Ports {
     Port(String title, String folder, String activity, String engine, int version, int guide,
         int gamesDbId, String cover, String romSystem, String... markers) {
       this.title = title;
+      this.fileName = title.replace(":", "");
       this.folder = folder;
       this.pkg = "org.emugo.port." + folder;
       this.activity = pkg + "." + activity;
@@ -78,7 +81,7 @@ final class Ports {
 
     String apkUrl() {
       return "https://github.com/Project-Enyo/emugo/releases/download/ports/EmuGo-"
-          + assetName(title) + "-"
+          + assetName(fileName) + "-"
           + version + ".apk";
     }
   }
@@ -96,6 +99,9 @@ final class Ports {
       new Port("Stardew Valley", "stardew", "StardewActivity", ".NET, SDL & OpenAL Soft", 1,
           R.string.port_guide_stardew, 35320, "35320-1.jpg", null, "Stardew Valley.dll")
           .together(24642),
+      new Port("Hollow Knight: Silksong", "silksong", "SilksongActivity", "Unity, from your own package", 1,
+          R.string.port_guide_silksong, 101643, "101643-1.jpg", null,
+          "Hollow Knight Silksong_Data/globalgamemanagers"),
       // The template for new ports; it needs no files.
       new Port("Demo", "demo", "DemoActivity", "SDL", 1, R.string.port_guide_demo, 0,
           null, null).together(24643)};
@@ -145,7 +151,7 @@ final class Ports {
       for (int i = 0; i < assets.length(); i++) {
         JSONObject asset = assets.getJSONObject(i);
         Matcher name = APK.matcher(asset.getString("name"));
-        if (!name.matches() || !name.group(1).equals(assetName(game.title))) continue;
+        if (!name.matches() || !name.group(1).equals(assetName(game.saveStem))) continue;
         int version = Integer.parseInt(name.group(2));
         if (newest == null || version > newest.version)
           newest = new Published(
@@ -166,8 +172,8 @@ final class Ports {
   private Ports() {}
 
   /** GitHub turns the spaces in a file's name into dots. */
-  private static String assetName(String title) {
-    return title.replace(' ', '.');
+  private static String assetName(String fileName) {
+    return fileName.replace(' ', '.');
   }
 
   static boolean isPort(Library.Game game) {
@@ -177,14 +183,14 @@ final class Ports {
   static List<Library.Game> games() {
     List<Library.Game> out = new ArrayList<>();
     for (Port port : PORTS)
-      out.add(new Library.Game(Library.PORTS, port.title, port.title, port.title,
+      out.add(new Library.Game(Library.PORTS, port.title, port.title, port.fileName,
           Uri.parse("port:" + port.folder)));
     return out;
   }
 
   static Port of(Library.Game game) {
     for (Port port : PORTS)
-      if (port.title.equals(game.saveStem)) return port;
+      if (port.fileName.equals(game.saveStem)) return port;
     throw new IllegalArgumentException(game.saveStem);
   }
 
@@ -226,7 +232,7 @@ final class Ports {
               && (port.markers.length == 0 || hasMarker(library, files, port.markers, 0));
         }
         if (found) {
-          saves = library.ensureFolderIn(library.ensureFolder("saves"), port.title);
+          saves = library.ensureFolderIn(library.ensureFolder("saves"), port.fileName);
           screenshots = library.ensureFolder(Screenshots.FOLDER);
         } else {
           answers = library.storageAnswers();
@@ -303,7 +309,7 @@ final class Ports {
     new PocketDialog.Builder(activity)
         .setTitle(port.title)
         .setMessage(activity.getString(
-            port.guide, folderPath(library, port), rootName(library) + "/emugo/saves/" + port.title))
+            port.guide, folderPath(library, port), rootName(library) + "/emugo/saves/" + port.fileName))
         .setPositiveButton(R.string.ok, null)
         .show();
   }
