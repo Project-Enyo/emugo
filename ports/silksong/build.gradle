@@ -9,8 +9,8 @@ android {
         minSdk 29
         targetSdk 35
         // Raise it for each release: EmuGo! offers the newest one it finds. See ports/README.md.
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
         // Unity runs C# programs without translating them first only on 32-bit Android.
         ndk { abiFilters 'armeabi-v7a' }
     }

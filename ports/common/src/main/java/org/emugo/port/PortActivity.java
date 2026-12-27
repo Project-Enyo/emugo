@@ -247,8 +247,9 @@ public abstract class PortActivity extends Activity {
     Intent intent = getIntent();
     texts = localized(intent.getStringExtra(EXTRA_LANGUAGE));
     swapButtons = intent.getBooleanExtra(EXTRA_SWAP_BUTTONS, false);
-    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     root = new FrameLayout(this);
+    // Not as a flag of the window: Unity sets that one itself and lets the screen go dark.
+    root.setKeepScreenOn(true);
     root.setBackgroundColor(Color.BLACK);
     status = text(18);
     status.setGravity(Gravity.CENTER);
