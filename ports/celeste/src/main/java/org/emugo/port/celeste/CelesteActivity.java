@@ -4,20 +4,20 @@ import android.graphics.RectF;
 import android.system.Os;
 import android.util.Log;
 import android.widget.FrameLayout;
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Locale;
+import java.util.zip.ZipException;
 import org.emugo.port.DotnetPortActivity;
+import org.emugo.port.PlayerFiles;
 
-/** Celeste from the player's own copy, run by .NET with SDL, FNA3D and FMOD built for Android. */
+/** Celeste from the player's own copy, run by .NET with SDL and FNA3D, and FMOD from their own package. */
 public final class CelesteActivity extends DotnetPortActivity {
-  static {
-    // FMOD first, by name: that is how it learns about the Java side.
-    System.loadLibrary("fmod");
-    System.loadLibrary("fmodstudio");
-    System.loadLibrary("emugo_celeste");
-  }
+  private static boolean loaded;
 
   // ---- Files ----
   /** Without FNA.dll it is the Windows version for XNA, which cannot run here. */
@@ -33,6 +33,39 @@ public final class CelesteActivity extends DotnetPortActivity {
     return path.startsWith("Content/") || path.equals("Celeste.exe") || path.equals("Celeste.Content.dll")
         || path.equals("FNA.dll") || path.equals("Steamworks.NET.dll")
         || path.equals("gamecontrollerdb.txt");
+  }
+
+  /** The libraries can only be loaded once FMOD is there. */
+  @Override
+  protected void playerFiles(PlayerFiles files) throws Exception {
+    FmodPackage fmod = new FmodPackage(new File(getFilesDir(), "fmod"));
+    if (!fmod.isReady()) {
+      PlayerFiles.Item archive = null;
+      for (PlayerFiles.Item item : files.top())
+        if (item.path.toLowerCase(Locale.ROOT).matches("fmodstudioapi.*android.*\\.(tar|tar\\.gz|tgz)")
+            && (archive == null || item.path.equalsIgnoreCase(FmodPackage.FILE)))
+          archive = item;
+      if (archive == null)
+        throw new IOException(localized(R.string.celeste_no_fmod)
+            .replace("%1$s", FmodPackage.VERSION).replace("%2$s", FmodPackage.FILE));
+      try (InputStream in = files.read(archive)) {
+        fmod.unpack(in);
+      } catch (EOFException e) {
+        throw new IOException(localized(R.string.celeste_incomplete_fmod), e);
+      } catch (FmodPackage.WrongVersion | ZipException | NumberFormatException e) {
+        throw new IOException(
+            localized(R.string.celeste_wrong_fmod).replace("%1$s", FmodPackage.VERSION), e);
+      }
+    }
+    if (loaded) return;
+    try {
+      // From Java, and before our own library, which needs them: so FMOD learns about the Java side.
+      for (File library : fmod.libraries()) System.load(library.getPath());
+      System.loadLibrary("emugo_celeste");
+    } catch (UnsatisfiedLinkError e) {
+      throw new IOException(e.getMessage(), e);
+    }
+    loaded = true;
   }
 
   @Override

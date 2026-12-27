@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="celeste_no_fmod">FMOD Engine für Android fehlt. Lade Version %1$s mit einem kostenlosen Konto von fmod.com/download herunter und lege %2$s neben die Spieldateien.</string>
+    <string name="celeste_wrong_fmod">Das ist nicht FMOD Engine %1$s für Android. Lade diese Version von fmod.com/download herunter.</string>
+    <string name="celeste_incomplete_fmod">Das FMOD-Paket ist unvollständig. Warte, bis es fertig kopiert ist, oder kopiere es noch einmal.</string>
+</resources>

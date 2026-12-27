@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="celeste_no_fmod">FMOD Engine for Android is missing. Download version %1$s from fmod.com/download with a free account and put %2$s next to the game files.</string>
+    <string name="celeste_wrong_fmod">this is not FMOD Engine %1$s for Android. Download that version from fmod.com/download.</string>
+    <string name="celeste_incomplete_fmod">the FMOD package is not complete. Wait until it is copied, or copy it again.</string>
+</resources>

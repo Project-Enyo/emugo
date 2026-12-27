@@ -8,7 +8,7 @@ Each port is an app of its own that EmuGo! installs and starts. That keeps EmuGo
 | `../shared` | EmuGo!'s look, used by the app and the add-ons | MIT |
 | `demo` | a spinning cube, the template for new ports that use SDL | MIT |
 | `undertale` | an Android host for [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch), which is included as a submodule | AGPL-3.0, see `undertale/LICENSE` |
-| `celeste` | an Android host that runs the game's own `Celeste.exe` with .NET, on SDL, [FNA3D](https://github.com/FNA-XNA/FNA3D) and [MojoShader](https://github.com/icculus/mojoshader), included as submodules | MIT; it links FMOD Engine, which has its own licence |
+| `celeste` | an Android host that runs the game's own `Celeste.exe` with .NET, on SDL, [FNA3D](https://github.com/FNA-XNA/FNA3D) and [MojoShader](https://github.com/icculus/mojoshader), included as submodules | MIT; it contains nothing of FMOD Engine, which players download themselves |
 | `stardew` | an Android host that runs the game's own `Stardew Valley.dll` with .NET, on SDL, OpenAL Soft and [LZ4](https://github.com/lz4/lz4), included as submodules | MIT |
 | `silksong` | an Android host that runs the player's own copy of Hollow Knight: Silksong on Unity's Android player, which comes from a package that players download themselves; [R8](https://r8.googlesource.com/r8) converts its Java part on the device | MIT, R8 is BSD-3-Clause; it contains nothing of Unity or the game |
 | `mario64` | an Android host for [Ghostship](https://github.com/HarbourMasters/Ghostship), included as a submodule | MIT |
@@ -27,14 +27,14 @@ git submodule update --init --recursive --depth 1
 ./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:silksong:assembleRelease :ports:mario64:assembleRelease :ports:wipeout:assembleRelease
 ```
 
-Celeste also needs FMOD Engine for Android, which is not part of this repository. Download it from [fmod.com/download](https://www.fmod.com/download) with an account of your own (built with 2.03.16) and unpack it once:
+Building Celeste also needs FMOD Engine for Android, for its headers and to link to it. It is not part of this repository. Download it from [fmod.com/download](https://www.fmod.com/download) with an account of your own (2.03.16, the version that the add-on accepts) and unpack it once:
 
 ```sh
 mkdir -p .local-sdk/fmod
 tar -xzf fmodstudioapi20316android.tar.gz -C .local-sdk/fmod --strip-components=1
 ```
 
-Read FMOD's licence before you pass on an APK that contains it. The .NET runtime is downloaded by the build and checked against a fixed checksum.
+The APK contains none of it: at the first start `FmodPackage` takes the two libraries out of the same archive, which players put next to their game files, and `org.fmod` is EmuGo!'s own code for what these libraries ask Android through Java. The .NET runtime is downloaded by the build and checked against a fixed checksum.
 
 Silksong needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 for its C# half: `dotnet` in the `PATH` or in `~/.dotnet`, or its path in the variable `DOTNET`.
 
@@ -90,6 +90,8 @@ Neither the repository nor the add-on contains anything of Unity. At the first s
 The add-on contains no part of the game. EmuGo! looks for the ROM in `ports/mario64` and then in `n64`, and recognises it by the checksum in its header, whatever its name and byte order. At the first start `ExtractProvider` runs Ghostship's extractor, Torch, in a process of its own and creates `sm64.o2r` inside the add-on. That happens again for another ROM or when an update brings new recipes.
 
 Ghostship's own build file builds the app. `mario64/src/main/cpp/cmake/SDL2Config.cmake` hands it our SDL and works around a class name that Ghostship and Torch both use. The Select button opens Ghostship's own menu.
+
+Ghostship's own achievements are left out: `cmake/no_achievements.cmake` swaps their sources for `achievements.cpp`.
 
 ## How wipEout runs
 

@@ -89,10 +89,10 @@ final class Ports {
   private static final Port[] PORTS = {
       new Port("Undertale", "undertale", "UndertaleActivity", "Butterscotch", 1,
           R.string.port_guide_undertale, 31602, "31602-1.jpg", null, "game.unx", "data.win", "game.ios"),
-      new Port("Celeste", "celeste", "CelesteActivity", ".NET, FNA3D & FMOD", 1,
+      new Port("Celeste", "celeste", "CelesteActivity", ".NET & FNA3D", 1,
           R.string.port_guide_celeste, 53935, "53935-1.jpg", null, "FNA.dll"),
       // US and Japan.
-      new Port("Super Mario 64", "mario64", "Mario64Activity", "Ghostship", 1,
+      new Port("Super Mario 64", "mario64", "Mario64Activity", "Ghostship", 2,
           R.string.port_guide_mario64, 216, "216-1.jpg", "n64", "635A2BFF8B022326", "4EAA3D0E74757C24"),
       new Port("wipEout", "wipeout", "WipeoutActivity", "wipeout-rewrite", 1,
           R.string.port_guide_wipeout, 17233, "17233-1.png", null, "sound/wipeout.vb"),

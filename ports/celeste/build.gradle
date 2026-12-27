@@ -1,7 +1,8 @@
 plugins { id 'com.android.application' }
 
-// FMOD Engine for Android, from fmod.com/download with an account of your own. It is linked at
-// build time and never part of this repository; see ports/README.md.
+// FMOD Engine for Android, from fmod.com/download with an account of your own. The build
+// needs its headers and links to it, but neither this repository nor the APK contains any of it:
+// players bring their own. See ports/README.md.
 def fmod = rootProject.file('.local-sdk/fmod/api')
 
 // .NET's Mono runtime, which runs the game's own Celeste.exe.
@@ -41,12 +42,12 @@ android {
             if (System.getenv('SIGNING_KEYSTORE')) signingConfig signingConfigs.release
         }
     }
+    packaging { jniLibs { excludes += ['**/libfmod.so', '**/libfmodstudio.so'] } }
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
 }
 
 dependencies {
     implementation project(':ports:common')
-    implementation files("$fmod/core/lib/fmod.jar")
 }
 
 tasks.named('packDotnet') {
@@ -54,7 +55,6 @@ tasks.named('packDotnet') {
         from('../sdl/LICENSE.txt') { rename { 'SDL-LICENSE.txt' } }
         from('fna3d/LICENSE') { rename { 'FNA3D-LICENSE.txt' } }
         from('mojoshader/LICENSE.txt') { rename { 'MojoShader-LICENSE.txt' } }
-        from(rootProject.file('.local-sdk/fmod/LICENSE.TXT')) { rename { 'FMOD-LICENSE.txt' } }
     }
     doFirst {
         if (!fmod.isDirectory())
