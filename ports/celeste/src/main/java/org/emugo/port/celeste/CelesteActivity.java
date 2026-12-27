@@ -3,6 +3,7 @@ package org.emugo.port.celeste;
 import android.content.res.AssetManager;
 import android.graphics.RectF;
 import android.system.Os;
+import android.util.Log;
 import android.widget.FrameLayout;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -32,9 +33,18 @@ public final class CelesteActivity extends SdlPortActivity {
 
   @Override
   protected boolean wanted(String path) {
+    // The game would prefer these caches to the dialog files that ConsoleText changes.
+    if (path.endsWith(".txt.export")) return false;
     return path.startsWith("Content/") || path.equals("Celeste.exe") || path.equals("Celeste.Content.dll")
         || path.equals("FNA.dll") || path.equals("Steamworks.NET.dll")
         || path.equals("gamecontrollerdb.txt");
+  }
+
+  @Override
+  protected void prepareGame(File files) throws IOException {
+    ConsoleText.apply(new File(files, "Content/Dialog"));
+    if (!ConsoleMenus.apply(new File(files, "Celeste.exe")))
+      Log.w("EmuGo-port", "Unknown version of Celeste: its menus stay as on a computer");
   }
 
   // ---- Game ----

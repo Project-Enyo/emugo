@@ -179,17 +179,20 @@ final class DiscordPresence {
     show(context, game, stateText, image, imageText, since, raPage);
   }
 
-  /** An Android game was just started from the launcher and is about to cover EmuGo!. */
-  static void playingApp(Context context, String pkg, String game) {
+  /**
+   * An Android game or a port was just started from the launcher and is about to cover EmuGo!;
+   * section is where it is found there.
+   */
+  static void playingApp(Context context, String pkg, String game, String section) {
     if (!available || !signedIn() || !enabled(context)) return;
-    show(context, game, context.getString(R.string.android), null, null,
+    show(context, game, section, null, null,
         System.currentTimeMillis(), null);
     awayPackage = pkg;
     locked = false;
     AwayPresenceService.start(app);
   }
 
-  /** The game's store icon, which may only be known once the game is already running. */
+  /** The game's store icon or cover, which may only be known once the game is already running. */
   static void appImage(String pkg, String image) {
     if (!pkg.equals(awayPackage)) return;
     largeImage = image;

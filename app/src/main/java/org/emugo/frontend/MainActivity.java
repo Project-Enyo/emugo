@@ -3031,7 +3031,7 @@ public class MainActivity extends Activity {
     startActivity(launch, LaunchDisplay.prepare(this, launch));
     // On the second screen EmuGo! stays in front, so nothing would tell when the game ends.
     if (second || !appIsGame(pkg)) return;
-    DiscordPresence.playingApp(this, pkg, appLabel(pkg));
+    DiscordPresence.playingApp(this, pkg, appLabel(pkg), getString(R.string.android));
     if (DiscordPresence.awayGame() != null)
       appDetails.iconUrl(pkg, AppMenu.installer(getPackageManager(), pkg),
           url -> DiscordPresence.appImage(pkg, url));

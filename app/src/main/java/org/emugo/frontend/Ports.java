@@ -30,13 +30,16 @@ import org.json.JSONObject;
  * the ROMs folder and starts it. The add-on writes the saves to emugo/saves like any other game.
  */
 final class Ports {
+  private static final String COVERS =
+      "https://cdn.thegamesdb.net/images/cropped_center_thumb/boxart/front/";
+
   static final class Port {
     final String title, folder, pkg, activity, engine;
     /** The add-on version this EmuGo! was made for; an older one is updated first. */
     final int version;
     /**
-     * One of these files must be there, anywhere in the port's folder; none if it needs no files. For a port that needs a
-     * ROM: the checksums in the headers of the ROMs it can use.
+     * One of these files must be there, anywhere in the port's folder; none if it needs no files.
+     * For a port that needs a ROM: the checksums in the headers of the ROMs it can use.
      */
     final String[] markers;
     /** The system in whose folder the ROM may be as well, or null for a port with files. */
@@ -44,9 +47,11 @@ final class Ports {
     final int guide;
     /** The game's entry at TheGamesDB, as a search by name finds fan games too; 0 for none. */
     final int gamesDbId;
+    /** Its cover there, for Discord, which loads pictures by link only; or null. */
+    final String cover;
 
     Port(String title, String folder, String activity, String engine, int version, int guide,
-        int gamesDbId, String romSystem, String... markers) {
+        int gamesDbId, String cover, String romSystem, String... markers) {
       this.title = title;
       this.folder = folder;
       this.pkg = "org.emugo.port." + folder;
@@ -55,6 +60,7 @@ final class Ports {
       this.version = version;
       this.guide = guide;
       this.gamesDbId = gamesDbId;
+      this.cover = cover == null ? null : COVERS + cover;
       this.romSystem = romSystem;
       this.markers = markers;
     }
@@ -68,17 +74,17 @@ final class Ports {
 
   private static final Port[] PORTS = {
       new Port("Undertale", "undertale", "UndertaleActivity", "Butterscotch", 1,
-          R.string.port_guide_undertale, 31602, null, "game.unx", "data.win", "game.ios"),
+          R.string.port_guide_undertale, 31602, "31602-1.jpg", null, "game.unx", "data.win", "game.ios"),
       new Port("Celeste", "celeste", "CelesteActivity", ".NET, FNA3D & FMOD", 1,
-          R.string.port_guide_celeste, 53935, null, "FNA.dll"),
+          R.string.port_guide_celeste, 53935, "53935-1.jpg", null, "FNA.dll"),
       // US and Japan.
       new Port("Super Mario 64", "mario64", "Mario64Activity", "Ghostship", 1,
-          R.string.port_guide_mario64, 216, "n64", "635A2BFF8B022326", "4EAA3D0E74757C24"),
+          R.string.port_guide_mario64, 216, "216-1.jpg", "n64", "635A2BFF8B022326", "4EAA3D0E74757C24"),
       new Port("wipEout", "wipeout", "WipeoutActivity", "wipeout-rewrite", 1,
-          R.string.port_guide_wipeout, 17233, null, "sound/wipeout.vb"),
+          R.string.port_guide_wipeout, 17233, "17233-1.png", null, "sound/wipeout.vb"),
       // The template for new ports; it needs no files.
       new Port("Demo", "demo", "DemoActivity", "SDL", 1, R.string.port_guide_demo, 0,
-          null)};
+          null, null)};
   private static final int MAX_DEPTH = 5;
   private static final String RELEASE =
       "https://api.github.com/repos/Project-Enyo/emugo/releases/tags/ports";
@@ -344,7 +350,10 @@ final class Ports {
       return;
     }
     PlayHistory.openedGame(library, game);
-    if (covers) DiscordPresence.playingApp(activity, port.pkg, port.title);
+    if (covers) {
+      DiscordPresence.playingApp(activity, port.pkg, port.title, Library.PORTS.name);
+      if (port.cover != null) DiscordPresence.appImage(port.pkg, port.cover);
+    }
   }
 
   /** What makes the add-on look like EmuGo!; sent again after each visit to the menu. */

@@ -56,7 +56,7 @@ EmuGo! only starts add-ons that are signed with its own key, as it lends them th
 
 ## How Celeste runs
 
-`celeste/src/main/cpp` starts .NET's Mono runtime inside the app and hands it the player's unchanged `Celeste.exe`. `pinvoke.c` answers the game's native calls: SDL and FNA3D are built in, `fmod.c` translates the FMOD 1.10 calls the game was made for to FMOD 2.03, and `steam.c` stands in for Steam. .NET cannot start twice in a process, so the add-on ends its process after each game.
+`celeste/src/main/cpp` starts .NET's Mono runtime inside the app and hands it the player's unchanged `Celeste.exe`. `pinvoke.c` answers the game's native calls: SDL and FNA3D are built in, `fmod.c` translates the FMOD 1.10 calls the game was made for to FMOD 2.03, and `steam.c` stands in for Steam. `ConsoleText` and `ConsoleMenus` change the add-on's copy of the game so that it speaks of a console and its menus have no Exit and no PC display settings. .NET cannot start twice in a process, so the add-on ends its process after each game.
 
 ## How Super Mario 64 runs
 
