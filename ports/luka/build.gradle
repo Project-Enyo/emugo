@@ -14,8 +14,8 @@ android {
         minSdk 29
         targetSdk 35
         // Raise it for each release: EmuGo! offers the newest one it finds. See ports/README.md.
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
             cmake {

@@ -181,6 +181,7 @@ public class PortMenuActivity extends Activity {
         done(item == R.string.return_to_library ? QUIT : RESUME);
       }
     });
+    PortArtwork.retry(); // the game may have made its pictures just now
     updateArtwork();
   }
 

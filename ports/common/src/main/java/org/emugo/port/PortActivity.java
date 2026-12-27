@@ -169,7 +169,9 @@ public abstract class PortActivity extends Activity {
         Bitmap picture = artwork(name.replaceAll(".*-|\\..*", ""), files);
         if (picture == null) continue;
         try (OutputStream out = Files.newOutputStream(file.toPath())) {
-          picture.compress(Bitmap.CompressFormat.JPEG, 92, out);
+          // EmuGo! goes by what is in the file, whatever its name says.
+          picture.compress(
+              picture.hasAlpha() ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 92, out);
         }
         tree.write(tree.create(folder, name, false), file);
       } catch (Exception e) {

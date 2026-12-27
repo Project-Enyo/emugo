@@ -101,15 +101,37 @@ public final class LukaActivity extends SdlPortActivity {
       }
   }
 
-  /** The original's title screen, which is stored as a square; the cover is what is in its middle. */
+  /**
+   * The original's title screen, which is stored as a square; the cover is what is in its middle, and the
+   * logo is its lettering. The banner is what lies between that and the developer's logo in the corner.
+   */
   @Override
   protected Bitmap artwork(String name, File files) throws Exception {
-    boolean cover = name.equals("cover");
-    if (!cover && !name.equals("banner")) return null;
+    boolean cover = name.equals("cover"), logo = name.equals("logo");
+    if (!cover && !logo && !name.equals("banner")) return null;
     Bitmap title = Tga.read(Files.readAllBytes(new File(installed(files) ? files : unpacked(),
         "media/shared/textures/menu_background.tga").toPath()));
     int w = title.getWidth(), h = title.getHeight();
-    Rect part = cover ? new Rect(w / 8, 0, w * 7 / 8, h) : new Rect(0, 0, w, h * 3 / 4);
+    if (logo) {
+      int[] pixels = new int[w * h];
+      title.getPixels(pixels, 0, w, 0, 0, w, h);
+      int[] letters = Lettering.cut(pixels, w);
+      int left = Lettering.WIDTH, top = Lettering.HEIGHT, right = 0, bottom = 0;
+      for (int i = 0; i < letters.length; i++) {
+        if (letters[i] >>> 24 < 16) continue;
+        int x = i % Lettering.WIDTH, y = i / Lettering.WIDTH;
+        left = Math.min(left, x);
+        right = Math.max(right, x + 1);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y + 1);
+      }
+      // Without an empty rim, which would make it smaller in the menu, and as wide as on the
+      // screen, which is 4:3.
+      Bitmap logoOnly = Bitmap.createBitmap(letters, top * Lettering.WIDTH + left, Lettering.WIDTH,
+          right - left, bottom - top, Bitmap.Config.ARGB_8888);
+      return Bitmap.createScaledBitmap(logoOnly, (right - left) * 4 / 3, bottom - top, true);
+    }
+    Rect part = cover ? new Rect(w / 8, 0, w * 7 / 8, h) : new Rect(0, h * 142 / 512, w * 460 / 512, h * 487 / 512);
     Bitmap out = cover ? Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
                        : Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
     new Canvas(out).drawBitmap(title, part, new Rect(0, 0, out.getWidth(), out.getHeight()),

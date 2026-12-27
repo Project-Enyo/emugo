@@ -1,9 +1,11 @@
 package org.emugo.frontend;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.util.Log;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -210,7 +212,10 @@ final class PortArtwork {
     return "port-" + port.folder + "-" + name + ".jpg";
   }
 
-  /** Blocking: the names of the files that the add-on has yet to make. */
+  /**
+   * Blocking: the names of the files that the add-on has yet to make. Another version of it may
+   * make others, so those of the last one go first.
+   */
   static List<String> toGenerate(Context context, Library library, Ports.Port port, Uri folder) {
     List<String> out = new ArrayList<>();
     try {
@@ -218,11 +223,30 @@ final class PortArtwork {
       if (info == null || folder == null) return out;
       for (String name : new String[] {COVER, LOGO, BANNER})
         if (GENERATED.equals(info.optString(name))) out.add(fileName(port, name));
-      if (!out.isEmpty())
-        for (Library.Item item : library.children(folder)) out.remove(item.name);
+      if (out.isEmpty()) return out;
+      SharedPreferences made = context.getSharedPreferences("local", 0);
+      String key = "portPictures:" + port.pkg;
+      long version = Ports.installedVersion(context, port);
+      boolean current = made.getLong(key, 0) == version;
+      for (Library.Item item : library.children(folder)) {
+        if (!out.contains(item.name)) continue;
+        if (current || !delete(context, item.uri)) out.remove(item.name);
+      }
+      if (!current) made.edit().putLong(key, version).apply();
     } catch (Exception e) {
       Log.w(TAG, "Cannot look for the pictures of " + port.pkg, e);
     }
     return out;
+  }
+
+  private static boolean delete(Context context, Uri picture) {
+    try {
+      if (!DocumentsContract.deleteDocument(context.getContentResolver(), picture)) return false;
+      ImageCache.invalidate(picture);
+      return true;
+    } catch (Exception e) {
+      Log.w(TAG, "Cannot replace " + picture, e);
+      return false;
+    }
   }
 }

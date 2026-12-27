@@ -80,7 +80,7 @@ EmuGo! shows what the game databases know about a game. A port can say it better
 }
 ```
 
-`cover`, `logo` and `banner` replace the pictures of the databases, the texts only fill gaps, and everything is optional. A picture is a link, which each device loads by itself, the path of a file in the add-on's assets, or `generated`. For the last, `artwork()` in the activity draws it from the player's own files when the game starts, and it is kept in `emugo/metadata`. Never put a picture from a game into this repository or an APK.
+`cover`, `logo` and `banner` replace the pictures of the databases, the texts only fill gaps, and everything is optional. A picture is a link, which each device loads by itself, the path of a file in the add-on's assets, or `generated`. For the last, `artwork()` in the activity draws it from the player's own files when the game starts, and it is kept in `emugo/metadata` until there is a new version of the add-on. Never put a picture from a game into this repository or an APK.
 
 EmuGo! only starts add-ons that are signed with its own key, as it lends them the whole ROMs folder. A port by someone else therefore has to become part of this repository; for trying it out, build EmuGo! and the port with a key of your own.
 
