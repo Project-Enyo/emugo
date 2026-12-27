@@ -572,6 +572,7 @@
     <string name="port_install_add_on">%1$s runs in its own add-on app, based on %2$s. Download and install it now?</string>
     <string name="port_update_add_on">There is a new version of the %1$s add-on (%2$s). Install it now?</string>
     <string name="port_no_save_folder">The save folder could not be created</string>
+    <string name="port_storage_busy">Android is not showing the ROMs folder right now. Try again in a moment.</string>
     <string name="port_wrong_signature">This add-on is not from EmuGo!. Remove it and install it again.</string>
     <string name="port_guide_undertale">Copy the files of your own copy of Undertale to this folder:\n\n%1$s\n\nIn Steam on your computer, right-click Undertale and choose Manage &gt; Browse local files. Copy everything in that folder, from the Windows or the Linux version.\n\nTo go on with a save from your computer, copy the save files to:\n\n%2$s</string>
     <string name="port_guide_celeste">Copy the files of your own copy of Celeste to this folder:\n\n%1$s\n\nIt has to be the version with FNA.dll. On Linux that is the normal one. On Windows, right-click Celeste in Steam, choose Properties &gt; Betas and select opengl first. Then choose Manage &gt; Browse local files and copy everything in that folder. It needs about 1.2 GB there and again inside the add-on.\n\nTo go on with a save from your computer, copy its Saves folder to:\n\n%2$s</string>

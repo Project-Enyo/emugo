@@ -23,10 +23,11 @@
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
-/* Guarded by lock. */
+/* Guarded by lock. Each window comes with one reference, which wanted and shown share while they
+ * are the same: a game may close its window and open another on the same screen. */
 static void *wanted;
 static int width, height;
-static bool paused, quitting, idle = true;
+static bool paused, quitting, idle = true, drawn;
 #define AT_REST {0, 0, 0, 0, SDL_JOYSTICK_AXIS_MIN, SDL_JOYSTICK_AXIS_MIN}
 static uint32_t pad_buttons[PADS];
 static int16_t pad_axes[PADS][PAD_AXES] = {AT_REST, AT_REST, AT_REST, AT_REST};
@@ -55,8 +56,10 @@ static void release_window(void *window) {
 #endif
 }
 
-/* Waits until the game stands still, but not for ever: it may be loading. Holds the lock. */
+/* Waits until the game stands still, but not for ever. Holds the lock. Before its first picture the
+ * game is loading, and does not stop. */
 static void await_idle(void) {
+    if (!drawn) return;
     struct timespec until;
     clock_gettime(CLOCK_REALTIME, &until);
     until.tv_sec += 2;
@@ -66,7 +69,8 @@ static void await_idle(void) {
 
 void port_window(void *window, int w, int h) {
     pthread_mutex_lock(&lock);
-    void *unused = wanted != shown ? wanted : NULL; /* never reached the game */
+    void *unused = wanted != shown ? wanted /* never reached the game */
+                                   : window == shown ? window /* there already */ : NULL;
     wanted = window;
     if (window) {
         width = w;
@@ -122,7 +126,7 @@ static void drop_surface(_THIS) {
         SDL_EGL_DestroySurface(_this, surface);
         surface = EGL_NO_SURFACE;
     }
-    release_window(shown);
+    if (shown != wanted) release_window(shown);
     shown = NULL;
 }
 
@@ -247,6 +251,12 @@ static void delete_context(_THIS, SDL_GLContext value) {
 
 static int swap_window(_THIS, SDL_Window *window) {
     int result = surface != EGL_NO_SURFACE ? SDL_EGL_SwapBuffers(_this, surface) : 0;
+    if (!drawn) {
+        pthread_mutex_lock(&lock);
+        drawn = true;
+        pthread_mutex_unlock(&lock);
+        if (port_drawn) port_drawn();
+    }
     gate(_this);
     return result;
 }

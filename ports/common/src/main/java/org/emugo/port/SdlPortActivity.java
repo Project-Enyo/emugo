@@ -108,6 +108,7 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
     view.getHolder().addCallback(this);
     view.setOnTouchListener((v, event) -> onTouch(event));
     parent.addView(view, 0, new FrameLayout.LayoutParams(-1, -1));
+    message(localized(org.emugo.port.R.string.port_loading));
     new Thread(() -> {
       try {
         List<String> environment = new ArrayList<>();
@@ -139,6 +140,12 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
     String error = activity.error(code);
     if (error == null || activity.stopping) activity.gameEnded();
     else activity.failed(error);
+  }
+
+  /** The first picture is there. */
+  @SuppressWarnings("unused")
+  private static void onDrawn() {
+    current.clearMessage();
   }
 
   @SuppressWarnings("unused")

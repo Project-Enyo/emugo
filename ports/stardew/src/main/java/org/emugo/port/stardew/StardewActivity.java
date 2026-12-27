@@ -26,7 +26,7 @@ public final class StardewActivity extends DotnetPortActivity {
     if (!path.endsWith(".dll") || path.contains("/")) return false;
     for (String name : new String[] {"Stardew Valley", "StardewValley.", "MonoGame.", "Lidgren.",
              "xTile", "BmFont", "CPExtBmFont", "TextCopy", "SkiaSharp", "Steamworks.",
-             "GalaxyCSharp.", "Microsoft.Extensions."})
+             "GalaxyCSharp.", "Microsoft.Extensions.", "System.Data.HashFunction."})
       if (path.startsWith(name)) return true;
     return false;
   }

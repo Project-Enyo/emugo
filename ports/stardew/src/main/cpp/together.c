@@ -9,6 +9,7 @@
 
 #include <mono/jit/jit.h>
 #include <mono/metadata/appdomain.h>
+#include <mono/metadata/assembly.h>
 #include <mono/metadata/class.h>
 #include <mono/metadata/object.h>
 
@@ -49,8 +50,26 @@ static void wait_longer(MonoImage *image) {
     else fprintf(stderr, "Unknown version: guests wait for 45 seconds\n");
 }
 
+/* The network code looks at this device's network interfaces, only to get a more random number and
+ * the address for everyone in the network. Android may refuse that, which would end the game: it
+ * goes without, and uses the general address, as it does itself where it finds none. */
+static void skip_interfaces(void) {
+    MonoAssembly *assembly = port_dotnet_open("Lidgren.Network.dll");
+    if (!assembly) return;
+    MonoImage *image = mono_assembly_get_image(assembly);
+    port_replace_method(image, "Lidgren.Network", "NetUtility", "GetNetworkInterface", 0,
+                        (const unsigned char[]){0x14 /* ldnull */, 0x2a /* ret */}, 2);
+    size_t size = 0;
+    unsigned char *code = port_method_code(image, "Lidgren.Network", "NetUtility", "GetBroadcastAddress", 0, &size);
+    /* Its end: ldsfld IPAddress.Broadcast (a field of another library), ret, ldloc.s, ret. */
+    unsigned char *end = code && size > 18 ? code + size - 9 : NULL;
+    if (end && end[0] == 0x7e && end[4] == 0x0a && end[5] == 0x2a) memcpy(code, end, 6);
+    else fprintf(stderr, "Unknown version: no general address\n");
+}
+
 void together_start(MonoImage *image) {
     wait_longer(image);
+    skip_interfaces();
     usable = true;
     game = mono_class_from_name(image, "StardewValley", "Game1");
     title_menu = mono_class_from_name(image, "StardewValley.Menus", "TitleMenu");

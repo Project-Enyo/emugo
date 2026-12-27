@@ -65,6 +65,22 @@ final class WifiDirect {
     int port;
   }
 
+  private android.content.SharedPreferences memory() {
+    return context.getSharedPreferences("wifi_direct", Context.MODE_PRIVATE);
+  }
+
+  /** This device's group id. It stays, so that guests know the group again. */
+  private String ownId() {
+    String known = memory().getString("id", null);
+    if (known != null) return known;
+    SecureRandom random = new SecureRandom();
+    String letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    StringBuilder id = new StringBuilder();
+    for (int i = 0; i < 4; i++) id.append(letters.charAt(random.nextInt(letters.length())));
+    memory().edit().putString("id", id.toString()).apply();
+    return id.toString();
+  }
+
   interface OffersListener {
     void onOffers(List<Offer> offers);
   }
@@ -102,13 +118,10 @@ final class WifiDirect {
   /** Host: makes the group and announces the game; done() is told whether it worked. */
   void host(String hostName, String game, String system, int port,
       java.util.function.Consumer<Boolean> done) {
-    SecureRandom random = new SecureRandom();
-    String letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    StringBuilder id = new StringBuilder();
-    for (int i = 0; i < 4; i++) id.append(letters.charAt(random.nextInt(letters.length())));
+    String id = ownId();
     // Wi-Fi Direct group names start with "DIRECT-" and two characters; ours with DIRECT-EG.
-    String network = groupName(id.toString(), hostName);
-    String passphrase = passphrase(id.toString());
+    String network = groupName(id, hostName);
+    String passphrase = passphrase(id);
     // 2.4 GHz: discovery runs on the 2.4 GHz social channels, and many devices never look for a
     // group owner on 5 GHz (the Mangmi Air X picked channel 36 and the Pixel never found it).
     // On the channel of the Wi-Fi network this device is on: a radio that serves a network and
@@ -210,6 +223,8 @@ final class WifiDirect {
             return;
           }
           if (offer.network == null || offer.passphrase == null || offer.port == 0) return;
+          memory().edit().putString(
+              offer.device.toLowerCase(java.util.Locale.ROOT), offer.network).apply();
           offers.put(offer.network, offer); // replaces the scan's entry: this one has the game
           listener.onOffers(new ArrayList<>(offers.values()));
         });
@@ -301,6 +316,57 @@ final class WifiDirect {
   }
 
   private BroadcastReceiver scans;
+  /**
+   * Android lets an app in front scan four times in two minutes and ignores the rest. A scan every
+   * ten seconds left EmuGo! blind for most of that time, just when the host appeared.
+   */
+  private static final int SCANS = 4;
+  private static final long SCAN_WINDOW = 121_000, SCAN_INTERVAL = 40_000, SCAN_GAP = 5_000,
+                            FIRST_SCAN = 8_000;
+  /** When the last scans were, for the whole app: Android counts them across screens, too. */
+  private static final java.util.ArrayDeque<Long> scanTimes = new java.util.ArrayDeque<>();
+  /** Group owners that Wi-Fi Direct itself sees right now, by address. */
+  private final java.util.Set<String> owners = new java.util.HashSet<>();
+
+  /** Scans now, or as soon as Android allows it. */
+  private void scanSoon() {
+    if (scans == null) return;
+    main.removeCallbacks(scanner);
+    long now = android.os.SystemClock.elapsedRealtime();
+    while (!scanTimes.isEmpty() && now - scanTimes.peekFirst() > SCAN_WINDOW) scanTimes.pollFirst();
+    long wait = scanTimes.isEmpty() ? 0 : scanTimes.peekLast() + SCAN_GAP - now;
+    if (scanTimes.size() >= SCANS)
+      wait = Math.max(wait, scanTimes.peekFirst() + SCAN_WINDOW + 1 - now);
+    if (wait > 0) {
+      main.postDelayed(scanner, wait);
+      return;
+    }
+    scanTimes.addLast(now);
+    try {
+      context.getSystemService(android.net.wifi.WifiManager.class).startScan();
+    } catch (Exception ignored) {
+    }
+    // Three in two minutes leave one for a host that appears in between.
+    main.postDelayed(scanner, SCAN_INTERVAL);
+  }
+
+  /**
+   * A group owner nearby is the sign of a host, and shows within seconds, as often as one likes.
+   * Only a scan tells the group's name; read then takes the one it had the last time.
+   */
+  private void lookForOwners(Runnable read) {
+    manager.requestPeers(channel, peers -> {
+      if (scans == null || peers == null) return;
+      java.util.Set<String> now = new java.util.HashSet<>();
+      for (android.net.wifi.p2p.WifiP2pDevice device : peers.getDeviceList())
+        if (device.isGroupOwner()) now.add(device.deviceAddress.toLowerCase(java.util.Locale.ROOT));
+      boolean fresh = !owners.containsAll(now);
+      owners.clear();
+      owners.addAll(now);
+      read.run();
+      if (fresh) scanSoon();
+    });
+  }
 
   /** Finds hosts by their group name in ordinary Wi-Fi scans, which every device supports. */
   @SuppressLint("MissingPermission")
@@ -308,56 +374,77 @@ final class WifiDirect {
     android.net.wifi.WifiManager wifi = context.getSystemService(android.net.wifi.WifiManager.class);
     if (wifi == null) return;
     Runnable read = () -> {
-      boolean changed = false;
-      java.util.Set<String> seen = new java.util.HashSet<>();
-      // Android keeps old results; a host that restarted has a new group name by now.
+      // The name of each group by the owner's address: what was known, then what was last seen.
+      Map<String, String> groups = new HashMap<>();
+      Map<String, Long> times = new HashMap<>();
+      android.content.SharedPreferences memory = memory();
+      for (String owner : owners) {
+        String known = memory.getString(owner, null);
+        if (known != null) groups.put(owner, known);
+      }
+      // Android keeps old results; a host that is gone may still be among them.
       long now = android.os.SystemClock.elapsedRealtime() * 1000;
       try {
         for (android.net.wifi.ScanResult result : wifi.getScanResults()) {
+          if (result.BSSID == null) continue;
+          String owner = result.BSSID.toLowerCase(java.util.Locale.ROOT);
           if (now - result.timestamp > 30_000_000L) continue;
+          if (result.timestamp < times.getOrDefault(owner, 0L)) continue;
           String ssid = result.getWifiSsid() == null ? result.SSID : result.getWifiSsid().toString();
           if (ssid == null) continue;
           if (ssid.startsWith("\"") && ssid.endsWith("\"")) ssid = ssid.substring(1, ssid.length() - 1);
-          java.util.regex.Matcher match = GROUP.matcher(ssid);
-          if (!match.matches()) continue;
-          seen.add(ssid);
-          Offer offer = offers.get(ssid);
-          if (offer != null) continue;
-          offer = new Offer();
-          offer.device = ssid;
-          offer.hostName = match.group(2).isEmpty() ? "EmuGo!" : match.group(2);
-          offer.network = ssid;
-          offer.passphrase = passphrase(match.group(1));
-          offer.port = PORT;
-          offers.put(ssid, offer);
-          changed = true;
+          if (!GROUP.matcher(ssid).matches()) continue;
+          times.put(owner, result.timestamp);
+          groups.put(owner, ssid);
+          if (!ssid.equals(memory.getString(owner, null)))
+            memory.edit().putString(owner, ssid).apply();
         }
       } catch (SecurityException ignored) {
       }
-      if (offers.keySet().retainAll(seen)) changed = true;
-      if (changed) listener.onOffers(new ArrayList<>(offers.values()));
+      // An announced game stays for as long as its device is there.
+      boolean changed = offers.values().removeIf(offer -> !groups.containsValue(offer.network)
+          && !owners.contains(offer.device.toLowerCase(java.util.Locale.ROOT)));
+      for (String ssid : groups.values()) {
+        java.util.regex.Matcher match = GROUP.matcher(ssid);
+        if (offers.containsKey(ssid) || !match.matches()) continue;
+        Offer offer = new Offer();
+        offer.device = ssid;
+        offer.hostName = match.group(2).isEmpty() ? "EmuGo!" : match.group(2);
+        offer.network = ssid;
+        offer.passphrase = passphrase(match.group(1));
+        offer.port = PORT;
+        offers.put(ssid, offer);
+        changed = true;
+      }
+      if (changed) {
+        android.util.Log.i("EmuGo-net", "nearby: " + offers.size() + ", seen " + owners.size()
+            + " owners, " + times.size() + " in scans");
+        listener.onOffers(new ArrayList<>(offers.values()));
+      }
     };
     scans = new BroadcastReceiver() {
       @Override
       public void onReceive(Context c, Intent intent) {
-        read.run();
-      }
-    };
-    context.registerReceiver(
-        scans, new IntentFilter(android.net.wifi.WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));
-    read.run();
-    Runnable scan = new Runnable() {
-      public void run() {
-        if (scans == null) return;
-        try {
-          wifi.startScan(); // throttled by Android to a few per minute; results still arrive
-        } catch (Exception ignored) {
+        if (WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION.equals(intent.getAction())) {
+          lookForOwners(read);
+          return;
         }
-        main.postDelayed(this, 10000);
+        read.run();
+        // The radio was busy, often with looking for Wi-Fi Direct devices.
+        if (!intent.getBooleanExtra(android.net.wifi.WifiManager.EXTRA_RESULTS_UPDATED, true))
+          scanSoon();
       }
     };
-    scanner = scan;
-    scan.run();
+    IntentFilter events =
+        new IntentFilter(android.net.wifi.WifiManager.SCAN_RESULTS_AVAILABLE_ACTION);
+    events.addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION);
+    context.registerReceiver(scans, events);
+    owners.clear();
+    read.run();
+    scanner = this::scanSoon;
+    lookForOwners(read);
+    // Most hosts show without it, and opening this screen a few times must not use up the scans.
+    main.postDelayed(scanner, FIRST_SCAN);
   }
 
   private Runnable scanner;

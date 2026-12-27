@@ -611,12 +611,32 @@ final class Library {
         return i.uri;
     android.util.Log.i("EmuGo-library", "creating " + name + " beside " + items.size() + " entries");
     try {
-      return DocumentsContract.createDocument(context.getContentResolver(), parent,
+      Uri created = DocumentsContract.createDocument(context.getContentResolver(), parent,
           DocumentsContract.Document.MIME_TYPE_DIR, name);
+      return created == null ? null : withoutDuplicate(created, name);
     } catch (Exception e) {
       android.util.Log.w("EmuGo-library", "cannot create " + name + ": " + e);
       return null;
     }
+  }
+  /**
+   * Android's storage sometimes lists a full folder as empty, without an error. A new folder is
+   * then named "emugo (1)": it goes again, and the one that was there all along is used.
+   */
+  private Uri withoutDuplicate(Uri created, String name) throws java.io.FileNotFoundException {
+    String id = DocumentsContract.getDocumentId(created);
+    int slash = id.lastIndexOf('/');
+    String actual = id.substring(slash + 1);
+    if (slash < 0 || !actual.startsWith(name + " (") || !actual.endsWith(")"))
+      return created;
+    android.util.Log.w("EmuGo-library", name + " exists, though it was not listed");
+    DocumentsContract.deleteDocument(context.getContentResolver(), created);
+    return DocumentsContract.buildDocumentUriUsingTree(root, id.substring(0, slash + 1) + name);
+  }
+  /** False while Android lists nothing in the ROMs folder, which holds at least EmuGo!'s own. */
+  boolean storageAnswers() {
+    List<Item> items = listChildren(root, rootDocument());
+    return items != null && !items.isEmpty();
   }
   /** A folder in the ROMs folder, created when it is missing; null when that failed. */
   Uri ensureFolderIn(Uri parent, String name) {

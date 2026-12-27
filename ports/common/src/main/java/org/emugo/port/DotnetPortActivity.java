@@ -13,6 +13,11 @@ import java.util.Locale;
  * common/src/main/cpp; common/dotnet.gradle puts the runtime into the APK.
  */
 public abstract class DotnetPortActivity extends SdlPortActivity {
+  static {
+    // It uses Android's own cryptography, and gets to know Java only when Java loads it.
+    System.loadLibrary("System.Security.Cryptography.Native.Android");
+  }
+
   /** The runtime's assemblies as files, unpacked once per version. */
   protected final File unpackDotnet() throws IOException {
     AssetManager assets = getAssets();

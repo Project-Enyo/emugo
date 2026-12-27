@@ -32,6 +32,8 @@ void port_finger(int finger, bool down, int x, int y);
 
 /* host.c; called by video.c on the game's thread. */
 void port_rumble(int pad, uint16_t low, uint16_t high);
+/* The game has shown its first picture. */
+void port_drawn(void) __attribute__((weak));
 
 /* ---- Playing together ----
  * EmuGo! connects two devices, nearby or with a code, and carries UDP packets between the two games

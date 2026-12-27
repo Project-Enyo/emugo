@@ -18,7 +18,7 @@
 
 static JavaVM *vm;
 static jclass activity;
-static jmethodID on_ended, on_rumble, on_play_together;
+static jmethodID on_ended, on_rumble, on_play_together, on_drawn;
 static atomic_int player;
 
 /* ---- Output of the game: to the system log and to a file for bug reports ---- */
@@ -78,6 +78,12 @@ void port_rumble(int pad, uint16_t low, uint16_t high) {
     (*env)->CallStaticVoidMethod(env, activity, on_rumble, (jint)pad, (jint)low, (jint)high);
 }
 
+void port_drawn(void) {
+    JNIEnv *env;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return;
+    (*env)->CallStaticVoidMethod(env, activity, on_drawn);
+}
+
 int port_player(void) { return player; }
 
 void port_play_together(void) {
@@ -103,6 +109,7 @@ JNIEXPORT void JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jstring folder,
     on_ended = (*env)->GetStaticMethodID(env, cls, "onEnded", "(I)V");
     on_rumble = (*env)->GetStaticMethodID(env, cls, "onRumble", "(III)V");
     on_play_together = (*env)->GetStaticMethodID(env, cls, "onPlayTogether", "()V");
+    on_drawn = (*env)->GetStaticMethodID(env, cls, "onDrawn", "()V");
     char *path = copy(env, log);
     redirect_output(path);
     free(path);

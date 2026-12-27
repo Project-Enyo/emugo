@@ -211,7 +211,7 @@ final class Ports {
     DiscordPresence.avatarUrl(activity); // refreshes the remembered avatar on the main thread
     new Thread(() -> {
       Uri files = null, rom = null, saves = null, screenshots = null;
-      boolean found = false;
+      boolean found = false, answers = true;
       try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
         files = library.ensureFolderIn(library.ensureFolderIn(library.rootDocument(), "ports"),
             port.folder);
@@ -228,11 +228,13 @@ final class Ports {
         if (found) {
           saves = library.ensureFolderIn(library.ensureFolder("saves"), port.title);
           screenshots = library.ensureFolder(Screenshots.FOLDER);
+        } else {
+          answers = library.storageAnswers();
         }
       }
       Uri filesFolder = files, romFile = rom, savesFolder = saves, shotsFolder = screenshots;
       Bitmap avatar = found ? PlayerAvatar.current(activity, library) : null;
-      boolean ready = found;
+      boolean ready = found, noAnswer = !answers;
       activity.runOnUiThread(() -> {
         boolean gone = activity.isFinishing() || activity.isDestroyed();
         if (session != null
@@ -242,7 +244,8 @@ final class Ports {
           NetJoin.endWifi();
         }
         if (gone) return;
-        if (!ready) showGuide(activity, library, port);
+        if (noAnswer) PocketNotice.show(activity, R.string.port_storage_busy);
+        else if (!ready) showGuide(activity, library, port);
         else if (installedVersion(activity, port) < port.version) offerAddOn(activity, port, port.apkUrl());
         else if (savesFolder == null)
           PocketNotice.show(activity, R.string.port_no_save_folder);

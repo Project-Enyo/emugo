@@ -558,7 +558,14 @@ public abstract class PortActivity extends Activity {
   }
 
   // ---- Helpers ----
-  private void message(String value) {
+  /** The game is on the screen. On any thread. */
+  final void clearMessage() {
+    runOnUiThread(() -> {
+      if (running) status.setVisibility(View.GONE);
+    });
+  }
+
+  final void message(String value) {
     status.setVisibility(View.VISIBLE);
     status.bringToFront();
     status.setText(value);

@@ -23,7 +23,8 @@ final class PortLink implements NetSession.Listener {
   static final int ALONE = 0, HOST = 1, GUEST = 2;
   /** Packets waiting to be sent. Beyond that they are dropped, as a slow network would do. */
   private static final int BACKLOG = 256;
-  private static final InetAddress HERE = InetAddress.getLoopbackAddress();
+  // Not getLoopbackAddress(): on Android that is ::1, where the games neither listen nor send.
+  private static final InetAddress HERE = new InetSocketAddress("127.0.0.1", 0).getAddress();
   /** The running one, or null. */
   static volatile PortLink current;
 
@@ -37,6 +38,7 @@ final class PortLink implements NetSession.Listener {
   private WifiDirect wifi;
   private WifiManager.WifiLock lowLatency;
   private volatile boolean ended;
+  private boolean sent, received; // for the log
 
   /** Call on the main thread while EmuGo! is in front. */
   static PortLink start(Context context, NetSession session, int port, WifiDirect wifi)
@@ -96,6 +98,8 @@ final class PortLink implements NetSession.Listener {
       } else {
         game = from; // a new one when the game connects again
       }
+      if (!sent) Log.i("EmuGo-net", "first packet from this device's game");
+      sent = true;
       if (session.waiting() < BACKLOG)
         session.send(NetSession.NETPACKET, Arrays.copyOf(buffer, packet.getLength()));
     }
@@ -103,6 +107,8 @@ final class PortLink implements NetSession.Listener {
 
   private void toGame(byte[] data) {
     InetSocketAddress target = game;
+    if (!received) Log.i("EmuGo-net", "first packet from the other game");
+    received = true;
     if (target == null || ended) return;
     try {
       socket.send(new DatagramPacket(data, data.length, target));
