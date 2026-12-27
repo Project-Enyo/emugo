@@ -2,7 +2,7 @@
 	path = ports/undertale/butterscotch
 	url = https://github.com/ButterscotchRunner/Butterscotch
 [submodule "ports/celeste/sdl"]
-	path = ports/celeste/sdl
+	path = ports/sdl
 	url = https://github.com/libsdl-org/SDL.git
 	shallow = true
 [submodule "ports/celeste/fna3d"]
@@ -13,3 +13,12 @@
 	path = ports/celeste/mojoshader
 	url = https://github.com/icculus/mojoshader.git
 	shallow = true
+[submodule "ports/wipeout/wipeout-rewrite"]
+	path = ports/wipeout/wipeout-rewrite
+	url = https://github.com/phoboslab/wipeout-rewrite.git
+	shallow = true
+[submodule "ports/mario64/ghostship"]
+	path = ports/mario64/ghostship
+	url = https://github.com/HarbourMasters/Ghostship.git
+	shallow = true
+	ignore = dirty

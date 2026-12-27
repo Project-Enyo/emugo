@@ -31,6 +31,9 @@ final class Tree {
     }
   }
 
+  private static final String[] COLUMNS = {Document.COLUMN_DOCUMENT_ID,
+      Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE,
+      Document.COLUMN_LAST_MODIFIED};
   final ContentResolver resolver;
 
   Tree(ContentResolver resolver) {
@@ -42,19 +45,28 @@ final class Tree {
     List<Doc> out = new ArrayList<>();
     Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
         folder, DocumentsContract.getDocumentId(folder));
-    try (Cursor c = resolver.query(children,
-             new String[] {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
-                 Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED},
-             null, null, null)) {
+    try (Cursor c = resolver.query(children, COLUMNS, null, null, null)) {
       if (c == null) throw new IOException("Cannot list " + folder);
       while (c.moveToNext())
-        out.add(new Doc(c.getString(1),
-            DocumentsContract.buildDocumentUriUsingTree(folder, c.getString(0)),
-            Document.MIME_TYPE_DIR.equals(c.getString(2)), c.getLong(3), c.getLong(4)));
+        out.add(doc(DocumentsContract.buildDocumentUriUsingTree(folder, c.getString(0)), c));
     } catch (RuntimeException e) {
       throw new IOException("Cannot list " + folder, e);
     }
     return out;
+  }
+
+  Doc document(Uri uri) throws IOException {
+    try (Cursor c = resolver.query(uri, COLUMNS, null, null, null)) {
+      if (c == null || !c.moveToFirst()) throw new FileNotFoundException(uri.toString());
+      return doc(uri, c);
+    } catch (RuntimeException e) {
+      throw new IOException("Cannot find " + uri, e);
+    }
+  }
+
+  private static Doc doc(Uri uri, Cursor c) {
+    return new Doc(c.getString(1), uri, Document.MIME_TYPE_DIR.equals(c.getString(2)),
+        c.getLong(3), c.getLong(4));
   }
 
   InputStream read(Uri file) throws IOException {

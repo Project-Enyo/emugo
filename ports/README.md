@@ -4,10 +4,14 @@ Each port is an app of its own that EmuGo! installs and starts. That keeps EmuGo
 
 | Folder | Contents | Licence |
 | --- | --- | --- |
-| `common` | file import, save syncing and the link to EmuGo!'s game menu, shared by all ports | MIT, like EmuGo! |
+| `common` | file import, save syncing and the link to EmuGo!'s game menu, shared by all ports; screen, controller and sound for those that use SDL | MIT, like EmuGo! |
 | `../shared` | EmuGo!'s look, used by the app and the add-ons | MIT |
+| `demo` | a spinning cube, the template for new ports that use SDL | MIT |
 | `undertale` | an Android host for [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch), which is included as a submodule | AGPL-3.0, see `undertale/LICENSE` |
-| `celeste` | an Android host that runs the game's own `Celeste.exe` with .NET, on [SDL](https://github.com/libsdl-org/SDL), [FNA3D](https://github.com/FNA-XNA/FNA3D) and [MojoShader](https://github.com/icculus/mojoshader), included as submodules | MIT; it links FMOD Engine, which has its own licence |
+| `celeste` | an Android host that runs the game's own `Celeste.exe` with .NET, on SDL, [FNA3D](https://github.com/FNA-XNA/FNA3D) and [MojoShader](https://github.com/icculus/mojoshader), included as submodules | MIT; it links FMOD Engine, which has its own licence |
+| `mario64` | an Android host for [Ghostship](https://github.com/HarbourMasters/Ghostship), included as a submodule | MIT |
+| `wipeout` | an Android host for [wipeout-rewrite](https://github.com/phoboslab/wipeout-rewrite), included as a submodule | the host is MIT; wipeout-rewrite states no licence, so settle that before you pass on an APK |
+| `sdl` | [SDL](https://github.com/libsdl-org/SDL), a submodule used by Celeste, Super Mario 64 and wipEout | zlib |
 
 EmuGo! and an add-on only talk through intents: EmuGo! starts it above `PortHostActivity`, the add-on opens `PortMenuActivity` for the game menu and gets the choice back as a result. Code from an engine never goes into `shared` or the app.
 
@@ -16,8 +20,8 @@ No port contains game files, and none may ever be added to this repository or to
 ## Building
 
 ```sh
-git submodule update --init --depth 1
-./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease
+git submodule update --init --recursive --depth 1
+./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease :ports:mario64:assembleRelease :ports:wipeout:assembleRelease
 ```
 
 Celeste also needs FMOD Engine for Android, which is not part of this repository. Download it from [fmod.com/download](https://www.fmod.com/download) with an account of your own (built with 2.03.16) and unpack it once:
@@ -29,12 +33,41 @@ tar -xzf fmodstudioapi20316android.tar.gz -C .local-sdk/fmod --strip-components=
 
 Read FMOD's licence before you pass on an APK that contains it. The .NET runtime is downloaded by the build and checked against a fixed checksum.
 
+Super Mario 64 needs CMake 3.31.6 from the Android SDK, and its first build downloads the libraries that Ghostship uses.
+
 An add-on only starts when it is signed with the same key as EmuGo! itself.
+
+## Ports that use SDL
+
+`common/src/main/cpp` is the native half of `SdlPortActivity`: `video.c` is SDL's screen and controller, `audio.c` its sound, and `host.c` the game's thread and life cycle. `sdl.cmake` builds SDL with them. A port adds a function `port_main()` that starts its game, and an activity that says which files the game needs.
+
+## Adding a port
+
+`demo` is a complete port of an ordinary SDL program and needs no game files. To start from it:
+
+1. Copy `demo` to a folder with your port's name, and replace `demo` in `build.gradle`, `AndroidManifest.xml`, `CMakeLists.txt`, the Java package and the library name.
+2. Replace `cube.c` with your engine. Rename its `main()` to `port_main()`, or call it from there. Use `port_sdl(... AUDIO)` for sound through SDL, and drop `port_audio_pause()` from your code then.
+3. In the activity, name a file that marks the game's folder, say which files are needed, and pass the save folder to the engine in `environment()`.
+4. Add the module to `settings.gradle`, the port to `PORTS` in the app's `Ports.java`, its package to `<queries>` in the app's manifest, and a guide that tells players which files go where to both `strings.xml`.
+
+The game runs in the folder of the player's files, copied into the add-on. Whatever it writes to the save folder ends up in `emugo/saves/<title>`. EmuGo!'s menu, borders, screenshots, rumble and the Home button work without further code.
+
+EmuGo! only starts add-ons that are signed with its own key, as it lends them the whole ROMs folder. A port by someone else therefore has to become part of this repository; for trying it out, build EmuGo! and the port with a key of your own.
 
 ## How Celeste runs
 
-`celeste/src/main/cpp` starts .NET's Mono runtime inside the app and hands it the player's unchanged `Celeste.exe`. `pinvoke.c` answers the game's native calls: SDL and FNA3D are built in, `video.c` is SDL's screen and controller, `fmod.c` translates the FMOD 1.10 calls the game was made for to FMOD 2.03, and `steam.c` stands in for Steam. .NET cannot start twice in a process, so the add-on ends its process after each game.
+`celeste/src/main/cpp` starts .NET's Mono runtime inside the app and hands it the player's unchanged `Celeste.exe`. `pinvoke.c` answers the game's native calls: SDL and FNA3D are built in, `fmod.c` translates the FMOD 1.10 calls the game was made for to FMOD 2.03, and `steam.c` stands in for Steam. .NET cannot start twice in a process, so the add-on ends its process after each game.
+
+## How Super Mario 64 runs
+
+The add-on contains no part of the game. EmuGo! looks for the ROM in `ports/mario64` and then in `n64`, and recognises it by the checksum in its header, whatever its name and byte order. At the first start `ExtractProvider` runs Ghostship's extractor, Torch, in a process of its own and creates `sm64.o2r` inside the add-on. That happens again for another ROM or when an update brings new recipes.
+
+Ghostship's own build file builds the app. `mario64/src/main/cpp/cmake/SDL2Config.cmake` hands it our SDL and works around a class name that Ghostship and Torch both use. The Select button opens Ghostship's own menu.
+
+## How wipEout runs
+
+`wipeout/src/main/cpp/platform.c` takes the place of wipeout-rewrite's own platform code. Its game data folder is linked to the place where the game looks for it.
 
 ## Releasing
 
-EmuGo! downloads add-ons from the GitHub release with the tag `ports`, under the name `EmuGo-<title>-<version>.apk`, where the version is the add-on's `versionCode`. Mark that release as a pre-release: the updater treats the newest regular release as a new EmuGo! version. For an update, raise `versionCode` in the port's `build.gradle` and the version in `Ports.java`.
+EmuGo! downloads add-ons from the GitHub release with the tag `ports`, under the name `EmuGo-<title>-<version>.apk` (GitHub turns spaces into dots), where the version is the add-on's `versionCode`. Mark that release as a pre-release: the updater treats the newest regular release as a new EmuGo! version. For an update, raise `versionCode` in the port's `build.gradle` and the version in `Ports.java`.

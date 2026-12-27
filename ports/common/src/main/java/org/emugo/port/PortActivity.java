@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import org.emugo.shared.NsoFrame;
 import org.emugo.shared.Splash;
 
@@ -45,6 +46,8 @@ import org.emugo.shared.Splash;
 public abstract class PortActivity extends Activity {
   /** Folder with the player's game files; a document inside the lent tree. */
   public static final String EXTRA_FILES = "org.emugo.port.FILES";
+  /** Instead of the folder, for a port that needs one file: the player's ROM. */
+  public static final String EXTRA_ROM = "org.emugo.port.ROM";
   /** Folder for the save files; a document inside the lent tree. */
   public static final String EXTRA_SAVES = "org.emugo.port.SAVES";
   /** EmuGo!'s language setting: "System", "English" or "Deutsch". */
@@ -100,7 +103,10 @@ public abstract class PortActivity extends Activity {
   private SaveSync saves;
 
   // ---- For the port ----
-  /** File names of which one marks the game's folder. */
+  /**
+   * Files of which one marks the game's folder, by name or by path below it. None for a game that
+   * needs no files.
+   */
   protected abstract String[] markers();
   /** Whether the game needs this file; folders end in a slash. */
   protected abstract boolean wanted(String path);
@@ -116,6 +122,19 @@ public abstract class PortActivity extends Activity {
   protected abstract void takeScreenshot(Consumer<Bitmap> done);
   /** Stick and D-pad movement while the game has the input. */
   protected abstract boolean onMotion(MotionEvent event);
+
+  /** Whatever has to happen between copying the files and the game's start; in the background. */
+  protected void prepareGame(File files) throws Exception {}
+
+  /** What the player reads while prepareGame runs. */
+  protected final void preparing(int text) {
+    runOnUiThread(() -> message(texts.getString(text)));
+  }
+
+  /** A message of the port in the player's language. */
+  protected final String localized(int text) {
+    return texts.getString(text);
+  }
 
   /** Whether the engine can only be started once per process. */
   protected boolean needsNewProcess() {
@@ -174,8 +193,8 @@ public abstract class PortActivity extends Activity {
     int[] keys = intent.getIntArrayExtra(EXTRA_MENU_KEYS);
     if (keys != null && keys.length == 2) menuKeys = keys;
     applyLook(intent);
-    Uri files = uri(EXTRA_FILES), remoteSaves = uri(EXTRA_SAVES);
-    if (files == null || remoteSaves == null) {
+    Uri files = uri(EXTRA_FILES), rom = uri(EXTRA_ROM), remoteSaves = uri(EXTRA_SAVES);
+    if (files == null && rom == null || remoteSaves == null) {
       message(texts.getString(R.string.port_open_from_emugo));
       return;
     }
@@ -191,9 +210,13 @@ public abstract class PortActivity extends Activity {
         new File(getFilesDir(), "conflicts"));
     work.execute(() -> {
       try {
-        GameFiles.sync(tree, files, markers(), this::wanted, gameFolder,
-            percent -> runOnUiThread(() -> message(texts.getString(R.string.port_copying_x, percent))));
+        IntConsumer copying =
+            percent -> runOnUiThread(() -> message(texts.getString(R.string.port_copying_x, percent)));
+        if (rom != null) GameFiles.syncFile(tree, rom, gameFolder, copying);
+        else if (markers().length == 0) Files.createDirectories(gameFolder.toPath());
+        else GameFiles.sync(tree, files, markers(), this::wanted, gameFolder, copying);
         saves.sync();
+        prepareGame(gameFolder);
         runOnUiThread(() -> {
           if (isFinishing() || isDestroyed()) return;
           status.setVisibility(View.GONE);

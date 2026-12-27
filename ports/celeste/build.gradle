@@ -104,7 +104,7 @@ def packDotnet = tasks.register('packDotnet', Sync) {
             include 'LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT'
             rename { "dotnet-$it" }
         }
-        from('sdl/LICENSE.txt') { rename { 'SDL-LICENSE.txt' } }
+        from('../sdl/LICENSE.txt') { rename { 'SDL-LICENSE.txt' } }
         from('fna3d/LICENSE') { rename { 'FNA3D-LICENSE.txt' } }
         from('mojoshader/LICENSE.txt') { rename { 'MojoShader-LICENSE.txt' } }
         from(rootProject.file('.local-sdk/fmod/LICENSE.TXT')) { rename { 'FMOD-LICENSE.txt' } }

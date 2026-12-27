@@ -185,7 +185,15 @@ static int set_display_mode(_THIS, SDL_VideoDisplay *display, SDL_DisplayMode *m
 
 /* ---- OpenGL ES ---- */
 
+/* Whatever the game asks for: every device has OpenGL ES 3.0, few have a desktop version. */
+static void want_es3(_THIS) {
+    _this->gl_config.profile_mask = SDL_GL_CONTEXT_PROFILE_ES;
+    _this->gl_config.major_version = 3;
+    _this->gl_config.minor_version = 0;
+}
+
 static int load_library(_THIS, const char *path) {
+    want_es3(_this);
 #ifdef EMUGO_OFFSCREEN
     if (SDL_EGL_LoadLibraryOnly(_this, path) != 0) return -1;
     _this->gl_config.driver_loaded++;
@@ -198,6 +206,7 @@ static int load_library(_THIS, const char *path) {
 }
 
 static SDL_GLContext create_context(_THIS, SDL_Window *window) {
+    want_es3(_this);
     return context = SDL_EGL_CreateContext(_this, surface);
 }
 

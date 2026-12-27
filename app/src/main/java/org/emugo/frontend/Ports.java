@@ -7,20 +7,25 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import android.util.Log;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.emugo.shared.N64Rom;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * PC games that run natively from the player's own files in ROMs/ports. Each is an add-on app of
+ * Games that run natively from the player's own files in ROMs/ports. Each is an add-on app of
  * its own (see ports/ in the repository): EmuGo! checks the files, installs the add-on, lends it
  * the ROMs folder and starts it. The add-on writes the saves to emugo/saves like any other game.
  */
@@ -29,12 +34,19 @@ final class Ports {
     final String title, folder, pkg, activity, engine;
     /** The add-on version this EmuGo! was made for; an older one is updated first. */
     final int version;
-    /** One of these files must be there, anywhere in the port's folder. */
+    /**
+     * One of these files must be there, anywhere in the port's folder; none if it needs no files. For a port that needs a
+     * ROM: the checksums in the headers of the ROMs it can use.
+     */
     final String[] markers;
+    /** The system in whose folder the ROM may be as well, or null for a port with files. */
+    final String romSystem;
     final int guide;
+    /** The game's entry at TheGamesDB, as a search by name finds fan games too; 0 for none. */
+    final int gamesDbId;
 
     Port(String title, String folder, String activity, String engine, int version, int guide,
-        String... markers) {
+        int gamesDbId, String romSystem, String... markers) {
       this.title = title;
       this.folder = folder;
       this.pkg = "org.emugo.port." + folder;
@@ -42,19 +54,31 @@ final class Ports {
       this.engine = engine;
       this.version = version;
       this.guide = guide;
+      this.gamesDbId = gamesDbId;
+      this.romSystem = romSystem;
       this.markers = markers;
     }
 
     String apkUrl() {
-      return "https://github.com/Project-Enyo/emugo/releases/download/ports/EmuGo-" + title + "-"
+      return "https://github.com/Project-Enyo/emugo/releases/download/ports/EmuGo-"
+          + assetName(title) + "-"
           + version + ".apk";
     }
   }
 
-  private static final Port[] PORTS = {new Port("Undertale", "undertale", "UndertaleActivity",
-      "Butterscotch", 1, R.string.port_guide_undertale, "game.unx", "data.win", "game.ios"),
+  private static final Port[] PORTS = {
+      new Port("Undertale", "undertale", "UndertaleActivity", "Butterscotch", 1,
+          R.string.port_guide_undertale, 31602, null, "game.unx", "data.win", "game.ios"),
       new Port("Celeste", "celeste", "CelesteActivity", ".NET, FNA3D & FMOD", 1,
-          R.string.port_guide_celeste, "FNA.dll")};
+          R.string.port_guide_celeste, 53935, null, "FNA.dll"),
+      // US and Japan.
+      new Port("Super Mario 64", "mario64", "Mario64Activity", "Ghostship", 1,
+          R.string.port_guide_mario64, 216, "n64", "635A2BFF8B022326", "4EAA3D0E74757C24"),
+      new Port("wipEout", "wipeout", "WipeoutActivity", "wipeout-rewrite", 1,
+          R.string.port_guide_wipeout, 17233, null, "sound/wipeout.vb"),
+      // The template for new ports; it needs no files.
+      new Port("Demo", "demo", "DemoActivity", "SDL", 1, R.string.port_guide_demo, 0,
+          null)};
   private static final int MAX_DEPTH = 5;
   private static final String RELEASE =
       "https://api.github.com/repos/Project-Enyo/emugo/releases/tags/ports";
@@ -101,7 +125,7 @@ final class Ports {
       for (int i = 0; i < assets.length(); i++) {
         JSONObject asset = assets.getJSONObject(i);
         Matcher name = APK.matcher(asset.getString("name"));
-        if (!name.matches() || !name.group(1).equals(game.title)) continue;
+        if (!name.matches() || !name.group(1).equals(assetName(game.title))) continue;
         int version = Integer.parseInt(name.group(2));
         if (newest == null || version > newest.version)
           newest = new Published(
@@ -120,6 +144,11 @@ final class Ports {
   }
 
   private Ports() {}
+
+  /** GitHub turns the spaces in a file's name into dots. */
+  private static String assetName(String title) {
+    return title.replace(' ', '.');
+  }
 
   static boolean isPort(Library.Game game) {
     return game != null && game.system == Library.PORTS;
@@ -156,18 +185,27 @@ final class Ports {
     Port port = of(game);
     DiscordPresence.avatarUrl(activity); // refreshes the remembered avatar on the main thread
     new Thread(() -> {
-      Uri files = null, saves = null, screenshots = null;
+      Uri files = null, rom = null, saves = null, screenshots = null;
       boolean found = false;
       try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
         files = library.ensureFolderIn(library.ensureFolderIn(library.rootDocument(), "ports"),
             port.folder);
-        found = files != null && hasMarker(library, files, port.markers, 0);
+        if (files != null && port.romSystem != null) {
+          rom = findRom(library, files, port.markers, 0);
+          if (rom == null)
+            rom = findRom(library, library.findChild(library.rootDocument(), port.romSystem),
+                port.markers, 0);
+          found = rom != null;
+        } else {
+          found = files != null
+              && (port.markers.length == 0 || hasMarker(library, files, port.markers, 0));
+        }
         if (found) {
           saves = library.ensureFolderIn(library.ensureFolder("saves"), port.title);
           screenshots = library.ensureFolder(Screenshots.FOLDER);
         }
       }
-      Uri filesFolder = files, savesFolder = saves, shotsFolder = screenshots;
+      Uri filesFolder = files, romFile = rom, savesFolder = saves, shotsFolder = screenshots;
       Bitmap avatar = found ? PlayerAvatar.current(activity, library) : null;
       boolean ready = found;
       activity.runOnUiThread(() -> {
@@ -176,7 +214,7 @@ final class Ports {
         else if (installedVersion(activity, port) < port.version) offerAddOn(activity, port, port.apkUrl());
         else if (savesFolder == null)
           PocketNotice.show(activity, R.string.port_no_save_folder);
-        else start(activity, library, game, port, filesFolder, savesFolder, shotsFolder, avatar);
+        else start(activity, library, game, port, filesFolder, romFile, savesFolder, shotsFolder, avatar);
       });
     }, "EmuGo-port").start();
   }
@@ -185,11 +223,44 @@ final class Ports {
     List<Library.Item> items = library.children(folder);
     for (Library.Item item : items)
       for (String marker : markers)
-        if (!item.directory() && marker.equalsIgnoreCase(item.name)) return true;
+        if (marks(library, item, marker)) return true;
     if (depth < MAX_DEPTH)
       for (Library.Item item : items)
         if (item.directory() && hasMarker(library, item.uri, markers, depth + 1)) return true;
     return false;
+  }
+
+  /** A marker is a file name, or the path of a file below the folder. */
+  private static boolean marks(Library library, Library.Item item, String marker) {
+    int slash = marker.indexOf('/');
+    if (slash < 0) return !item.directory() && marker.equalsIgnoreCase(item.name);
+    if (!item.directory() || !marker.substring(0, slash).equalsIgnoreCase(item.name)) return false;
+    for (Library.Item child : library.children(item.uri))
+      if (marks(library, child, marker.substring(slash + 1))) return true;
+    return false;
+  }
+
+  /** The ROM with one of these header checksums, whatever its name and byte order. */
+  private static Uri findRom(Library library, Uri folder, String[] checksums, int depth) {
+    List<Library.Item> items = library.children(folder);
+    // Each file has to be opened, so the likely ones come first.
+    items.sort(Comparator.comparing(
+        item -> !item.name.toLowerCase(Locale.ROOT).contains("mario")));
+    for (Library.Item item : items) {
+      if (item.directory() || !N64Rom.isRom(item.name)) continue;
+      try (InputStream in = library.context.getContentResolver().openInputStream(item.uri)) {
+        if (Arrays.asList(checksums).contains(N64Rom.headerChecksum(in, item.name))) return item.uri;
+      } catch (IOException | RuntimeException e) {
+        Log.w("EmuGo-ports", "Cannot read " + item.name, e);
+      }
+    }
+    if (depth < MAX_DEPTH)
+      for (Library.Item item : items)
+        if (item.directory()) {
+          Uri found = findRom(library, item.uri, checksums, depth + 1);
+          if (found != null) return found;
+        }
+    return null;
   }
 
   /** Where the game files go. */
@@ -230,7 +301,7 @@ final class Ports {
   }
 
   private static void start(Activity activity, Library library, Library.Game game, Port port,
-      Uri files, Uri saves, Uri screenshots, Bitmap avatar) {
+      Uri files, Uri rom, Uri saves, Uri screenshots, Bitmap avatar) {
     if (activity.getPackageManager().checkSignatures(activity.getPackageName(), port.pkg)
         != PackageManager.SIGNATURE_MATCH) {
       PocketNotice.show(activity, R.string.port_wrong_signature);
@@ -254,6 +325,7 @@ final class Ports {
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                             | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+    if (rom != null) intent.putExtra("org.emugo.port.ROM", rom.toString());
     if (screenshots != null) intent.putExtra("org.emugo.port.SCREENSHOTS", screenshots.toString());
     addLook(activity, library, intent);
     Intent host = new Intent(activity, PortHostActivity.class)

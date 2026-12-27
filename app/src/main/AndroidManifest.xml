@@ -25,6 +25,9 @@
     <queries>
         <package android:name="org.emugo.port.undertale" />
         <package android:name="org.emugo.port.celeste" />
+        <package android:name="org.emugo.port.demo" />
+        <package android:name="org.emugo.port.mario64" />
+        <package android:name="org.emugo.port.wipeout" />
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
         <package android:name="org.dolphinemu.dolphinemu" />
         <package android:name="org.dolphinemu.dolphinemu.mmjr" />

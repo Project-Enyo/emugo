@@ -81,14 +81,16 @@ Discs, DS games, arcade sets and DOS archives are read in place, without copying
 
 ## Ports
 
-Ports on the Home screen lists PC games that run natively from your own files. No game files are included: you need your own copy. Add game lists the published ports and installs the add-on app that runs one. Start it, and EmuGo! creates its folder and tells you what to copy there.
+Ports on the Home screen lists games that run natively from your own files. No game files are included: you need your own copy. Add game lists the published ports and installs the add-on app that runs one. Start it, and EmuGo! creates its folder and tells you what to copy there.
 
 | Game | Folder | Files from | Runs on |
 | --- | --- | --- | --- |
 | Undertale | `ports/undertale` | the Windows or Linux version | [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) |
 | Celeste | `ports/celeste` | the version with `FNA.dll`: Linux, or Windows with the `opengl` beta selected in Steam | .NET, [SDL](https://www.libsdl.org), [FNA3D](https://github.com/FNA-XNA/FNA3D) and [FMOD Engine](https://www.fmod.com) by Firelight Technologies |
+| Super Mario 64 | `ports/mario64` or `n64` | your ROM, US or Japanese version, as `.z64`, `.n64`, `.v64` or `.zip` | [Ghostship](https://github.com/HarbourMasters/Ghostship) |
+| wipEout | `ports/wipeout` | the game data for wipeout-rewrite: the folder `wipeout` | [wipeout-rewrite](https://github.com/phoboslab/wipeout-rewrite) |
 
-The first start copies the game files into the add-on. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators. How the add-ons are built is described in [ports/README.md](ports/README.md).
+The first start copies the game files into the add-on. Super Mario 64 is created from your ROM on the device at that point, which takes a moment. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators. How the add-ons are built is described in [ports/README.md](ports/README.md).
 
 ## Your ROMs folder
 

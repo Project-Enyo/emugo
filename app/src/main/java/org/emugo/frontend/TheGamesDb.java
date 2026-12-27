@@ -217,12 +217,15 @@ final class TheGamesDb {
   }
   private static final String FIELDS = "players,publishers,genres,overview";
   private Info fetch(Library.Game game, Integer chosenId) throws Exception {
+    if (chosenId == null && Ports.isPort(game) && Ports.of(game).gamesDbId == 0) return read(game);
     api.acquire();
     try {
     JSONObject selected;
-    if (chosenId != null) {
+    Integer knownId = chosenId == null && Ports.isPort(game)
+        ? Integer.valueOf(Ports.of(game).gamesDbId) : chosenId;
+    if (knownId != null) {
       Map<String, String> params = new HashMap<>();
-      params.put("id", String.valueOf(chosenId));
+      params.put("id", String.valueOf(knownId));
       params.put("fields", FIELDS);
       JSONArray found = games(request("v1/Games/ByGameID", params));
       selected = found.length() > 0 ? found.optJSONObject(0) : null;
@@ -232,7 +235,7 @@ final class TheGamesDb {
     }
     if (selected == null) {
       Info missing = new Info(game.title, "", "", "", "", "", "", null, null, null, true);
-      save(game, missing, 0, null, null, null);
+      save(game, missing, 0, false, null, null, null);
       return missing;
     }
     int id = selected.optInt("id");
@@ -244,7 +247,7 @@ final class TheGamesDb {
         names("Publishers", selected.optJSONArray("publishers")),
         names("Genres", selected.optJSONArray("genres")),
         players > 0 ? String.valueOf(players) : "", null, null, null, false);
-    return save(game, info, id, art[0], art[1], art[2]);
+    return save(game, info, id, chosenId != null, art[0], art[1], art[2]);
     } finally { api.release(); }
   }
   /** A ROM hash names the exact release; big disc images are left to the title search. */
@@ -355,7 +358,13 @@ final class TheGamesDb {
       if (status == 403) throw new Exception("TheGamesDB: invalid API key or monthly limit reached");
       if (status != 200) throw new Exception("TheGamesDB HTTP " + status);
       // The developer and publisher tables are big; everything else is small.
-      byte[] body = readLimited(connection.getInputStream(), 16 * 1024 * 1024);
+      byte[] body;
+      try {
+        body = readLimited(connection.getInputStream(), 16 * 1024 * 1024);
+      } catch (Exception e) {
+        android.util.Log.w("EmuGo-gamesdb", endpoint + " " + params, e); // without the key
+        throw e;
+      }
       return new JSONObject(new String(body, StandardCharsets.UTF_8));
     } finally {
       connection.disconnect();
@@ -428,12 +437,19 @@ final class TheGamesDb {
     files.put(name, created);
     return created;
   }
+  /** For a port without an entry, such as the demo. */
+  private Info nothing(Library.Game game) {
+    Info info = new Info(game.title, "", "", "", "", "", "", null, null, null, true);
+    synchronized (memory) { memory.put(Library.favouriteKey(game), info); }
+    return info;
+  }
   private Info read(Library.Game game) {
     try {
       Uri lending = file(fileStem(game) + "-lending.json");
       Uri uri = file(fileStem(game) + ".json");
       if (uri == null) uri = lending;
-      if (uri == null) return null;
+      if (uri == null)
+        return Ports.isPort(game) && Ports.of(game).gamesDbId == 0 ? nothing(game) : null;
       JSONObject json = new JSONObject(new String(readLimited(
           library.context.getContentResolver().openInputStream(uri), 1024 * 1024),
           StandardCharsets.UTF_8));
@@ -441,6 +457,10 @@ final class TheGamesDb {
         json = new JSONObject(new String(readLimited(
             library.context.getContentResolver().openInputStream(lending), 1024 * 1024),
             StandardCharsets.UTF_8));
+      // Found by name before the port had its entry; what the player picked stays.
+      if (Ports.isPort(game) && !json.optBoolean("chosen")
+          && json.optInt("id") != Ports.of(game).gamesDbId)
+        return Ports.of(game).gamesDbId == 0 ? nothing(game) : null;
       Uri cover = file(json.optString("cover", ""));
       Uri logo = file(json.optString("logo", ""));
       Uri banner = file(json.optString("banner", ""));
@@ -452,8 +472,8 @@ final class TheGamesDb {
       return info;
     } catch (Exception e) { return null; }
   }
-  private Info save(Library.Game game, Info info, int id, String coverUrl, String logoUrl,
-      String bannerUrl)
+  private Info save(Library.Game game, Info info, int id, boolean chosen, String coverUrl,
+      String logoUrl, String bannerUrl)
       throws Exception {
     String coverName = fileStem(game) + ".jpg";
     String logoName = fileStem(game) + "-logo.png";
@@ -464,6 +484,7 @@ final class TheGamesDb {
     JSONObject json = new JSONObject();
     json.put("source", "TheGamesDB");
     json.put("id", id);
+    if (chosen) json.put("chosen", true);
     json.put("title", info.title);
     json.put("description", info.description);
     json.put("date", info.date);

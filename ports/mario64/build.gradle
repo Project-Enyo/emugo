@@ -1,0 +1,114 @@
+plugins { id 'com.android.application' }
+
+def generated = layout.buildDirectory.dir('generated/assets').get().asFile
+def archives = layout.buildDirectory.dir('generated/archives')
+def libraryNotices = layout.buildDirectory.dir('generated/libraryNotices').get().asFile
+// Where Ghostship's build puts the libraries it downloads.
+def libraries = layout.buildDirectory.dir('libraries').get().asFile
+
+android {
+    namespace 'org.emugo.port.mario64'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'org.emugo.port.mario64'
+        minSdk 29
+        targetSdk 35
+        // Raise together with Super Mario 64's version in the app's Ports.java, which asks for updates.
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                targets 'Ghostship'
+                // SDL2_DIR: our own SDL instead of the one Ghostship would download. Its networking
+                // and its compiler for mods stay out. Release, as its authors build it: the game's
+                // C code breaks with stronger optimisation.
+                arguments '-DANDROID_STL=c++_shared', '-DCMAKE_BUILD_TYPE=Release', '-DUSE_OPENGLES=ON',
+                        "-DSDL2_DIR=${file('src/main/cpp/cmake')}", '-DUSE_SATELLA=OFF',
+                        '-DENABLE_TCC_COMPILER=OFF', "-DFETCHCONTENT_BASE_DIR=${libraries}"
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        release {
+            // The same key as EmuGo! itself: only then may EmuGo! start the port.
+            storeFile System.getenv('SIGNING_KEYSTORE') ? file(System.getenv('SIGNING_KEYSTORE')) : null
+            storePassword System.getenv('SIGNING_STORE_PASSWORD')
+            keyAlias System.getenv('SIGNING_KEY_ALIAS') ?: 'upload'
+            keyPassword System.getenv('SIGNING_KEY_PASSWORD') ?: System.getenv('SIGNING_STORE_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('SIGNING_KEYSTORE')) signingConfig signingConfigs.release
+        }
+    }
+    sourceSets.main.assets.srcDirs generated, libraryNotices
+    // Ghostship's own build file: it cannot be part of another project's.
+    externalNativeBuild { cmake { path 'ghostship/CMakeLists.txt'; version '3.31.6' } }
+}
+
+dependencies { implementation project(':ports:common') }
+
+// Ghostship's own menus, fonts and shaders, in the archive format its tool "torch pack" writes.
+def packArchive = tasks.register('packArchive', Zip) {
+    def version = (file('ghostship/CMakeLists.txt').text =~ /project\(Ghostship\s+VERSION\s+(\d+)\.(\d+)\.(\d+)/)
+    def versionFile = archives.get().file('version/portVersion').asFile
+    doFirst {
+        versionFile.parentFile.mkdirs()
+        versionFile.withDataOutputStream { out -> (1..3).each { out.writeShort(version[0][it] as int) } }
+    }
+    inputs.file 'ghostship/CMakeLists.txt'
+    archiveFileName = 'ghostship.o2r'
+    destinationDirectory = archives
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    from('ghostship/port') { exclude 'shaders/**' }
+    from('ghostship/libultraship/src/fast/shaders') { into 'shaders' }
+    from(versionFile.parentFile)
+}
+
+// What Ghostship needs on disk: that archive, and the recipes that turn a ROM into the game's data.
+def packRecipes = tasks.register('packRecipes', Zip) {
+    archiveFileName = 'ghostship.zip'
+    destinationDirectory = archives
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    from(packArchive)
+    from('ghostship/config.yml')
+    from('ghostship/assets') { into 'assets' }
+}
+
+def packAssets = tasks.register('packAssets', Sync) {
+    into generated
+    from(packRecipes)
+    into('notices') {
+        from('../sdl/LICENSE.txt') { rename { 'SDL-LICENSE.txt' } }
+        from('ghostship/LICENSE.md') { rename { 'Ghostship-LICENSE.txt' } }
+        from('ghostship/Torch/LICENSE') { rename { 'Torch-LICENSE.txt' } }
+        from('ghostship/libultraship/LICENSE') { rename { 'libultraship-LICENSE.txt' } }
+    }
+}
+
+// The downloaded libraries are only there after the native build.
+def packLibraryNotices = tasks.register('packLibraryNotices', Sync) {
+    into libraryNotices
+    into('notices') {
+        from(libraries) {
+            include '*-src/LICENCE*', '*-src/LICENSE*'
+            eachFile { it.path = it.path.replaceFirst('-src/.*', '-LICENSE.txt') }
+            includeEmptyDirs = false
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == 'preBuild') dependsOn packAssets
+    if (name == 'packLibraryNotices') dependsOn tasks.matching { it.name.startsWith('buildCMakeRel') }
+    if (name ==~ /(merge|package).*Assets|.*[lL]int.*/) dependsOn packLibraryNotices
+}

@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -50,6 +51,16 @@ final class GameFiles {
       IntConsumer percent) throws IOException {
     List<Tree.Doc> root = findRoot(tree, folder, markers, 0);
     if (root == null) throw new NoFiles();
+    sync(tree, root, filter, target, percent);
+  }
+
+  /** The same for a game that is a single file, such as a ROM. */
+  static void syncFile(Tree tree, Uri file, File target, IntConsumer percent) throws IOException {
+    sync(tree, Collections.singletonList(tree.document(file)), path -> true, target, percent);
+  }
+
+  private static void sync(Tree tree, List<Tree.Doc> root, Filter filter, File target,
+      IntConsumer percent) throws IOException {
     List<Entry> entries = new ArrayList<>();
     collect(tree, root, "", filter, entries);
     Set<String> known = new HashSet<>();
@@ -98,7 +109,7 @@ final class GameFiles {
     List<Tree.Doc> docs = tree.list(folder);
     for (Tree.Doc doc : docs)
       for (String marker : markers)
-        if (!doc.folder && marker.equalsIgnoreCase(doc.name)) return docs;
+        if (marks(tree, doc, marker)) return docs;
     if (depth < MAX_DEPTH)
       for (Tree.Doc doc : docs)
         if (doc.folder) {
@@ -106,6 +117,16 @@ final class GameFiles {
           if (found != null) return found;
         }
     return null;
+  }
+
+  /** A marker is a file name, or the path of a file below the folder. */
+  private static boolean marks(Tree tree, Tree.Doc doc, String marker) throws IOException {
+    int slash = marker.indexOf('/');
+    if (slash < 0) return !doc.folder && marker.equalsIgnoreCase(doc.name);
+    if (!doc.folder || !marker.substring(0, slash).equalsIgnoreCase(doc.name)) return false;
+    for (Tree.Doc child : tree.list(doc.uri))
+      if (marks(tree, child, marker.substring(slash + 1))) return true;
+    return false;
   }
 
   private static void collect(Tree tree, List<Tree.Doc> docs, String prefix, Filter filter,

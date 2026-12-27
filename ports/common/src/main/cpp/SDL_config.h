@@ -1,7 +1,6 @@
-/* SDL for the Celeste port: only what the game asks of it. Picture and controller come from
- * video.c, sound goes through FMOD. SDL is built as for plain Linux (__ANDROID__ is undefined for
- * it), so it needs none of its Java classes and reports the platform whose build of the game this
- * runs. */
+/* SDL for the ports: only what the games ask of it. Picture and controller come from video.c,
+ * sound from audio.c. SDL is built as for plain Linux (__ANDROID__ is undefined for it), so it
+ * needs none of its Java classes and reports the platform whose build of a game Celeste runs. */
 #ifndef SDL_config_h_
 #define SDL_config_h_
 #include "SDL_platform.h"
@@ -107,6 +106,10 @@
 #define HAVE_SYSCONF 1
 #define HAVE_DLOPEN 1
 
+/* Implemented by audio.c in place of SDL's own; without it a game has no sound. */
+#ifdef EMUGO_AUDIO
+#define SDL_AUDIO_DRIVER_AAUDIO 1
+#endif
 #define SDL_AUDIO_DRIVER_DUMMY 1
 #define SDL_HAPTIC_DUMMY 1
 #define SDL_HIDAPI_DISABLED 1

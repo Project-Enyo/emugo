@@ -1,0 +1,5 @@
+<resources>
+    <string name="creating_game">Das Spiel wird aus deiner ROM erstellt. Das dauert einen Moment, aber nur beim ersten Mal.</string>
+    <string name="unsupported_rom">Diese ROM ist nicht die originale US- oder japanische Version von Super Mario 64</string>
+    <string name="creating_failed">Das Spiel konnte nicht aus der ROM erstellt werden</string>
+</resources>

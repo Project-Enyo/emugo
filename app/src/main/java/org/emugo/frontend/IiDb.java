@@ -201,7 +201,7 @@ final class IiDb {
     if (bannerUrl == null && id > 0) bannerUrl = mostLiked(id, "hero", region);
     Info info = new Info(parent.optString("name", game.title),
         parent.optInt("year") > 0 ? String.valueOf(parent.optInt("year")) : "",
-        parent.optString("developer", ""), parent.optString("publisher", ""),
+        name(parent, "developer"), name(parent, "publisher"),
         null, null, null, false);
     return save(game, info, coverUrl, logoUrl, bannerUrl);
     } finally { api.release(); }
@@ -331,7 +331,7 @@ final class IiDb {
           library.context.getContentResolver().openInputStream(uri), 1024 * 1024),
           StandardCharsets.UTF_8));
       Info info = new Info(json.optString("title", game.title), json.optString("year", ""),
-          json.optString("developer", ""), json.optString("publisher", ""),
+          name(json, "developer"), name(json, "publisher"),
           file(json.optString("cover", "")), file(json.optString("logo", "")),
           file(json.optString("banner", "")), json.optBoolean("missing"));
       synchronized (memory) { memory.put(Library.favouriteKey(game), info); }
@@ -416,5 +416,10 @@ final class IiDb {
         : manager.getNetworkCapabilities(manager.getActiveNetwork());
     return capabilities != null
         && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+  }
+  /** An unknown name is null at iiDB, which Android reads as the word "null". */
+  private static String name(JSONObject json, String key) {
+    String value = json.optString(key, "");
+    return "null".equals(value) ? "" : value;
   }
 }

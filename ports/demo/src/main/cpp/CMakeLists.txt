@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.22)
+project(EmuGoDemo C)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../../../common/src/main/cpp/sdl.cmake)
+port_sdl(demo_sdl)
+
+if(ANDROID)
+    set(APP_SIDE ${PORT_COMMON}/host.c)
+else()
+    set(APP_SIDE ${PC_MAIN})
+endif()
+add_library(emugo_demo SHARED cube.c ${APP_SIDE})
+target_compile_options(emugo_demo PRIVATE -std=gnu11 -Wall)
+target_include_directories(emugo_demo PRIVATE ${PORT_COMMON} ${PORT_SDL}/include)
+target_link_options(emugo_demo PRIVATE -Wl,--no-undefined)
+target_link_libraries(emugo_demo PRIVATE demo_sdl GLESv3 m)
