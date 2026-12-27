@@ -1707,8 +1707,8 @@ public final class CoreActivity extends Activity {
 
   /** This player's name for the other side: Discord, RetroAchievements or the device. */
   static String playerName(Context context, Library library) {
-    String name = DiscordPresence.userName();
-    if (name == null || name.isEmpty()) name = library.get("raUser", "");
+    String name = DiscordPresence.playerName(context);
+    if (name.isEmpty()) name = library.get("raUser", "");
     if (name == null || name.isEmpty())
       name = android.provider.Settings.Global.getString(
           context.getContentResolver(), android.provider.Settings.Global.DEVICE_NAME);

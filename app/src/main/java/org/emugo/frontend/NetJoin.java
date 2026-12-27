@@ -165,25 +165,15 @@ final class NetJoin {
       @Override
       public void onConnected(InetAddress host, int port) {
         log("group joined, host at " + host + ":" + port);
-        new Thread(() -> {
-          try {
-            NetSession connected = NetSession.connect(new InetSocketAddress(host, port),
-                CoreActivity.playerName(activity, library), offer.hostName);
-            activity.runOnUiThread(() -> {
-              if (!open) {
-                connected.close();
-                return;
-              }
-              session = connected;
-              connected.start(listener);
-              status(R.string.waiting_to_be_let_in,
-                  activity.getString(R.string.x_decides_who_joins, offer.hostName));
-            });
-          } catch (IOException e) {
-            log("socket failed: " + e);
-            activity.runOnUiThread(() -> fail(R.string.could_not_connect));
-          }
-        }, "EmuGo-join").start();
+        InetSocketAddress address = new InetSocketAddress(host, port);
+        connect(address, offer);
+        // Only for as long as Android may still be setting up the network.
+        long until = android.os.SystemClock.uptimeMillis() + 5000;
+        reconnect = () -> {
+          if (android.os.SystemClock.uptimeMillis() > until) return false;
+          connect(address, offer);
+          return true;
+        };
       }
 
       @Override
@@ -202,10 +192,39 @@ final class NetJoin {
     });
   }
 
+  /**
+   * Connects again after the first connection broke, or returns false; null when that is over.
+   * Android can cut a connection that is made in the moment the group's network comes up.
+   */
+  private java.util.function.BooleanSupplier reconnect;
+
+  private void connect(InetSocketAddress address, WifiDirect.Offer offer) {
+    new Thread(() -> {
+      try {
+        NetSession connected = NetSession.connect(
+            address, CoreActivity.playerName(activity, library), offer.hostName);
+        activity.runOnUiThread(() -> {
+          if (!open) {
+            connected.close();
+            return;
+          }
+          session = connected;
+          connected.start(listener);
+          status(R.string.waiting_to_be_let_in,
+              activity.getString(R.string.x_decides_who_joins, offer.hostName));
+        });
+      } catch (IOException e) {
+        log("socket failed: " + e);
+        activity.runOnUiThread(() -> fail(R.string.could_not_connect));
+      }
+    }, "EmuGo-join").start();
+  }
+
   private final NetSession.Listener listener = new NetSession.Listener() {
     @Override
     public void onMessage(int type, byte[] payload) {
       if (type != NetSession.GAME_DATA) log("message " + type);
+      reconnect = null;
       switch (type) {
         case NetSession.REFUSE: {
           String reason = NetSession.text(payload);
@@ -328,6 +347,13 @@ final class NetJoin {
     public void onClosed(String reason) {
       log("session closed: " + reason);
       finishTransfer();
+      java.util.function.BooleanSupplier again = reconnect;
+      reconnect = null; // once
+      if (!launched && open && "lost".equals(reason) && again != null && again.getAsBoolean()) {
+        session = null;
+        log("connecting once more");
+        return;
+      }
       if (!launched) fail(R.string.connection_lost_short);
     }
   };

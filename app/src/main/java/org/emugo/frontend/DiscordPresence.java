@@ -139,6 +139,20 @@ final class DiscordPresence {
   }
 
   /**
+   * The signed-in user's name for other players, or "". Remembered, so that it does not depend on
+   * whether the SDK has connected yet: guests know a host nearby by it.
+   */
+  static String playerName(android.content.Context context) {
+    if (app == null) app = context.getApplicationContext();
+    if (!signedIn()) return "";
+    String name = userName();
+    if (name == null || name.isEmpty()) return prefs().getString("userName", "");
+    if (!name.equals(prefs().getString("userName", null)))
+      prefs().edit().putString("userName", name).apply();
+    return name;
+  }
+
+  /**
    * The signed-in user's avatar, or null when not signed in. Remembered, so it is known before the
    * SDK has reconnected.
    */
