@@ -86,6 +86,7 @@ Ports on the Home screen lists games that run natively from your own files. No g
 | Game | Folder | Files from | Runs on |
 | --- | --- | --- | --- |
 | Undertale | `ports/undertale` | the Windows or Linux version | [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) |
+| Deltarune | `ports/deltarune` | the Windows version with chapter selection, tested with chapters 1 to 5 | [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) |
 | Celeste | `ports/celeste` | the version with `FNA.dll`: Linux, or Windows with the `opengl` beta selected in Steam, and FMOD Engine, see below | .NET, [SDL](https://www.libsdl.org), [FNA3D](https://github.com/FNA-XNA/FNA3D), and [FMOD Engine](https://www.fmod.com) by Firelight Technologies Pty Ltd. from your own package |
 | Stardew Valley | `ports/stardew` | version 1.6, tested with the Linux version | .NET, [SDL](https://www.libsdl.org) and [OpenAL Soft](https://openal-soft.org) |
 | Hollow Knight: Silksong | `ports/silksong` | the Linux version, and Unity's Android package, see below | Unity 6, from your own package |

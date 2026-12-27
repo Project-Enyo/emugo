@@ -8,12 +8,13 @@ Each port is an app of its own that EmuGo! installs and starts. That keeps EmuGo
 | `../shared` | EmuGo!'s look, used by the app and the add-ons | MIT |
 | `demo` | a spinning cube, the template for new ports that use SDL | MIT |
 | `undertale` | an Android host for [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch), which is included as a submodule | AGPL-3.0, see `undertale/LICENSE` |
+| `deltarune` | the same host for Deltarune, with the Butterscotch and the shared code in `undertale` | AGPL-3.0, see `undertale/LICENSE` |
 | `celeste` | an Android host that runs the game's own `Celeste.exe` with .NET, on SDL, [FNA3D](https://github.com/FNA-XNA/FNA3D) and [MojoShader](https://github.com/icculus/mojoshader), included as submodules | MIT; it contains nothing of FMOD Engine, which players download themselves |
 | `stardew` | an Android host that runs the game's own `Stardew Valley.dll` with .NET, on SDL, OpenAL Soft and [LZ4](https://github.com/lz4/lz4), included as submodules | MIT |
 | `silksong` | an Android host that runs the player's own copy of Hollow Knight: Silksong on Unity's Android player, which comes from a package that players download themselves; [R8](https://r8.googlesource.com/r8) converts its Java part on the device | MIT, R8 is BSD-3-Clause; it contains nothing of Unity or the game |
 | `luka` | an Android host for [ReLuka](https://codeberg.org/ReLuka/ReLuka-1), a rewrite of the engine of Luka und das geheimnisvolle Silberpferd, included as a submodule; the button symbols are Xelu's, CC0 | our part is MIT |
 | `mario64` | an Android host for [Ghostship](https://github.com/HarbourMasters/Ghostship), included as a submodule | MIT |
-| `sdl` | [SDL](https://github.com/libsdl-org/SDL), a submodule used by all ports but Undertale | zlib |
+| `sdl` | [SDL](https://github.com/libsdl-org/SDL), a submodule used by all ports but Undertale and Deltarune | zlib |
 | `openal` | [OpenAL Soft](https://github.com/kcat/openal-soft), a submodule used by Stardew Valley as a library of its own | LGPL-2.0-or-later |
 
 EmuGo! and an add-on only talk through intents: EmuGo! starts it above `PortHostActivity`, the add-on opens `PortMenuActivity` for the game menu and gets the choice back as a result. Code from an engine never goes into `shared` or the app.
@@ -24,7 +25,7 @@ No port contains game files, and none may ever be added to this repository or to
 
 ```sh
 git submodule update --init --recursive --depth 1
-./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:silksong:assembleRelease :ports:luka:assembleRelease :ports:mario64:assembleRelease
+./gradlew :ports:undertale:assembleRelease :ports:deltarune:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:silksong:assembleRelease :ports:luka:assembleRelease :ports:mario64:assembleRelease
 ```
 
 Building Celeste also needs FMOD Engine for Android, for its headers and to link to it. It is not part of this repository. Download it from [fmod.com/download](https://www.fmod.com/download) with an account of your own (2.03.16, the version that the add-on accepts) and unpack it once:
@@ -91,6 +92,12 @@ EmuGo! only starts add-ons that are signed with its own key, as it lends them th
 ## How Stardew Valley runs
 
 The same way, with the player's unchanged `Stardew Valley.dll`. In `stardew/src/main/cpp`, `native.c` answers its native calls, `gl.c` turns the desktop's OpenGL into OpenGL ES 3, and `menus.c` changes a few menus in memory: no Exit, no window settings, and the on-screen keyboard also for a finger. `touch.c` makes a mouse and a stick of the fingers. `together.c` opens the host's farm and shows its cabins to the guest; the rest is the game's own LAN mode. `splitscreen.c` hands controllers to the game's own split screen.
+
+## How Deltarune runs
+
+Deltarune is one GameMaker program for the chapter selection and one for each chapter. They start each other with `game_change()`, which Butterscotch answers by loading the other file; all of them use the same saves.
+
+The port shares Butterscotch and `undertale/src/butterscotch`, its Android half, with Undertale. `deltarune/src/main/cpp/deltarune.cmake` hooks into Butterscotch's own build file, so the submodule stays as it is. It adds two things: `video.c` plays the game's films with Android's decoders, and `menus.c` takes End Program and Quit out of the menus, by turning around the game's own questions whether it runs on a console.
 
 ## How Silksong runs
 

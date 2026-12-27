@@ -1,0 +1,60 @@
+plugins { id 'com.android.application' }
+
+def generated = layout.buildDirectory.dir('generated/notices').get().asFile
+
+android {
+    namespace 'org.emugo.port.deltarune'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'org.emugo.port.deltarune'
+        minSdk 29
+        targetSdk 35
+        // Raise it for each release: EmuGo! offers the newest one it finds. See ports/README.md.
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                arguments '-DPLATFORM=android', '-DENABLE_MODERN_GL=ON', '-DENABLE_LEGACY_GL=OFF',
+                        '-DAUDIO_BACKEND=miniaudio', '-DVIDEO_BACKEND=none',
+                        "-DCMAKE_PROJECT_butterscotch_INCLUDE=${projectDir}/src/main/cpp/deltarune.cmake"
+                cFlags '-std=gnu99'
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        release {
+            // The same key as EmuGo! itself: only then may EmuGo! start the port.
+            storeFile System.getenv('SIGNING_KEYSTORE') ? file(System.getenv('SIGNING_KEYSTORE')) : null
+            storePassword System.getenv('SIGNING_STORE_PASSWORD')
+            keyAlias System.getenv('SIGNING_KEY_ALIAS') ?: 'upload'
+            keyPassword System.getenv('SIGNING_KEY_PASSWORD') ?: System.getenv('SIGNING_STORE_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('SIGNING_KEYSTORE')) signingConfig signingConfigs.release
+        }
+    }
+    sourceSets.main.assets.srcDir generated
+    sourceSets.main.java.srcDir '../undertale/src/butterscotch/java'
+    externalNativeBuild { cmake { path '../undertale/butterscotch/CMakeLists.txt' } }
+}
+
+dependencies { implementation project(':ports:common') }
+
+def packNotices = tasks.register('packNotices', Sync) {
+    into generated
+    into('notices') {
+        from('../undertale/LICENSE') { rename { 'AGPL-3.0.txt' } }
+        from('../undertale/butterscotch/vendor/box2d/LICENSE') { rename { 'Box2D-LICENSE.txt' } }
+        from('../undertale/butterscotch/vendor/miniz/LICENSE') { rename { 'miniz-LICENSE.txt' } }
+    }
+}
+
+tasks.configureEach { if (name == 'preBuild') dependsOn packNotices }

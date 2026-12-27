@@ -1,4 +1,4 @@
-package org.emugo.port.undertale;
+package org.emugo.port.butterscotch;
 
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
@@ -19,14 +19,14 @@ import net.perfectdreams.butterscotch.android.ButterscotchNative;
 
 /** Owns the EGL context and runs Butterscotch frame by frame at the game's own speed. */
 final class GameThread extends Thread {
-  private static final String TAG = "EmuGo-Undertale";
+  private static final String TAG = "EmuGo-Butterscotch";
   private final String dataFile, saves;
   private final int osType;
-  private final Runnable ended;
+  private final Runnable frame, ended;
   private final Consumer<String> failed;
   private final Consumer<RectF> picture;
   // Guarded by this.
-  private final ArrayDeque<Integer> keys = new ArrayDeque<>(); // negative: released
+  private final ArrayDeque<Runnable> input = new ArrayDeque<>();
   private Surface surface;
   private boolean paused = true, quit, idle = true;
   private Consumer<Bitmap> screenshot;
@@ -36,12 +36,13 @@ final class GameThread extends Thread {
   private EGLSurface window = EGL14.EGL_NO_SURFACE;
   private EGLConfig config;
 
-  GameThread(String dataFile, String saves, int osType, Runnable ended, Consumer<String> failed,
+  GameThread(String dataFile, String saves, int osType, Runnable frame, Runnable ended, Consumer<String> failed,
       Consumer<RectF> picture) {
-    super(null, null, "EmuGo-Undertale", 8 << 20); // GML calls nest deeply
+    super(null, null, "EmuGo-Butterscotch", 8 << 20); // GML calls nest deeply
     this.dataFile = dataFile;
     this.saves = saves;
     this.osType = osType;
+    this.frame = frame;
     this.ended = ended;
     this.failed = failed;
     this.picture = picture;
@@ -61,8 +62,9 @@ final class GameThread extends Thread {
     if (value) awaitIdle();
   }
 
-  synchronized void key(int key, boolean down) {
-    keys.add(down ? key : -key);
+  /** Calls ButterscotchNative before the next frame, in the order they came. */
+  synchronized void input(Runnable call) {
+    input.add(call);
   }
 
   synchronized void screenshot(Consumer<Bitmap> done) {
@@ -148,12 +150,10 @@ final class GameThread extends Thread {
     int[] size = new int[2], area = new int[4], shown = new int[4];
     while (true) {
       ButterscotchNative.beginFrame();
+      frame.run();
       synchronized (this) {
         if (quit || paused || surface != target) return true;
-        for (Integer key; (key = keys.poll()) != null;) {
-          if (key > 0) ButterscotchNative.onKeyDown(key);
-          else ButterscotchNative.onKeyUp(-key);
-        }
+        for (Runnable call; (call = input.poll()) != null;) call.run();
       }
       EGL14.eglQuerySurface(display, window, EGL14.EGL_WIDTH, size, 0);
       EGL14.eglQuerySurface(display, window, EGL14.EGL_HEIGHT, size, 1);

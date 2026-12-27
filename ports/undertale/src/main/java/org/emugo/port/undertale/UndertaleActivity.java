@@ -1,18 +1,15 @@
 package org.emugo.port.undertale;
 
-import android.graphics.Bitmap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
 import android.widget.FrameLayout;
 import java.io.File;
 import java.util.Locale;
-import java.util.function.Consumer;
-import org.emugo.port.PortActivity;
+import net.perfectdreams.butterscotch.android.ButterscotchNative;
+import org.emugo.port.butterscotch.ButterscotchActivity;
 
 /** Undertale from the player's own copy, run by Butterscotch. */
-public final class UndertaleActivity extends PortActivity implements SurfaceHolder.Callback {
+public final class UndertaleActivity extends ButterscotchActivity {
   // The data file's name tells which system the copy is for: Linux, Windows or macOS.
   private static final String[] DATA = {"game.unx", "data.win", "game.ios"};
   // GameMaker's os_type for each of them.
@@ -22,7 +19,6 @@ public final class UndertaleActivity extends PortActivity implements SurfaceHold
   private static final int LEFT = 37, UP = 38, RIGHT = 39, DOWN = 40;
   private static final int[] ARROWS = {LEFT, UP, RIGHT, DOWN};
 
-  private GameThread game;
   // Arrow keys held by the D-pad's keys, its axis and the stick, as bits in ARROWS' order.
   private int keyArrows, hatArrows, stickArrows, sentArrows;
 
@@ -46,55 +42,10 @@ public final class UndertaleActivity extends PortActivity implements SurfaceHold
     for (int i = 0; i < DATA.length; i++) {
       File data = find(files, DATA[i]);
       if (data == null) continue;
-      game = new GameThread(data.getPath(), saves.getPath(), OS_TYPES[i], this::gameEnded, this::failed,
-          this::setPicture);
-      game.start();
-      SurfaceView view = new SurfaceView(this);
-      view.getHolder().addCallback(this);
-      parent.addView(view, 0, new FrameLayout.LayoutParams(-1, -1));
+      startGame(parent, data, saves, OS_TYPES[i]);
       return;
     }
     failed(DATA[0]);
-  }
-
-  private static File find(File folder, String name) {
-    File[] files = folder.listFiles();
-    if (files != null)
-      for (File file : files)
-        if (file.getName().equalsIgnoreCase(name)) return file;
-    return null;
-  }
-
-  @Override
-  protected void setPaused(boolean paused) {
-    if (game == null) return;
-    if (paused) releaseKeys();
-    game.setPaused(paused);
-  }
-
-  @Override
-  protected void stopGame() {
-    if (game != null) game.quit();
-    game = null;
-  }
-
-  @Override
-  protected void takeScreenshot(Consumer<Bitmap> done) {
-    if (game != null) game.screenshot(done);
-  }
-
-  // ---- Surface ----
-  @Override
-  public void surfaceCreated(SurfaceHolder holder) {}
-
-  @Override
-  public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-    if (game != null) game.setSurface(holder.getSurface());
-  }
-
-  @Override
-  public void surfaceDestroyed(SurfaceHolder holder) {
-    if (game != null) game.setSurface(null);
   }
 
   // ---- Input ----
@@ -110,8 +61,8 @@ public final class UndertaleActivity extends PortActivity implements SurfaceHold
       return true;
     }
     int code = code(key);
-    if (code == 0 || game == null) return false;
-    game.key(code, down);
+    if (code == 0) return false;
+    key(code, down);
     return true;
   }
 
@@ -156,17 +107,23 @@ public final class UndertaleActivity extends PortActivity implements SurfaceHold
   }
 
   private void sendArrows() {
-    if (game == null) return;
     int now = keyArrows | hatArrows | stickArrows;
     for (int i = 0; i < ARROWS.length; i++)
-      if (((now ^ sentArrows) >> i & 1) != 0) game.key(ARROWS[i], (now >> i & 1) != 0);
+      if (((now ^ sentArrows) >> i & 1) != 0) key(ARROWS[i], (now >> i & 1) != 0);
     sentArrows = now;
   }
 
-  /** Buttons let go while the pause menu is open never reach the game, so let go of all now. */
-  private void releaseKeys() {
+  @Override
+  protected void releaseInput() {
     keyArrows = hatArrows = stickArrows = 0;
     sendArrows();
-    for (int code : new int[] {'Z', 'X', 'C', 13, 16}) game.key(code, false);
+    for (int code : new int[] {'Z', 'X', 'C', 13, 16}) key(code, false);
+  }
+
+  private void key(int code, boolean down) {
+    input(() -> {
+      if (down) ButterscotchNative.onKeyDown(code);
+      else ButterscotchNative.onKeyUp(code);
+    });
   }
 }

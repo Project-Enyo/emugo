@@ -91,6 +91,8 @@ final class Ports {
   private static final Port[] PORTS = {
       new Port("Undertale", "undertale", "UndertaleActivity", "Butterscotch", 1,
           R.string.port_guide_undertale, 31602, "31602-1.jpg", null, "game.unx", "data.win", "game.ios"),
+      new Port("Deltarune", "deltarune", "DeltaruneActivity", "Butterscotch", 1,
+          R.string.port_guide_deltarune, 136339, "136339-1.jpg", null, "chapter1_windows/data.win"),
       new Port("Celeste", "celeste", "CelesteActivity", ".NET & FNA3D", 1,
           R.string.port_guide_celeste, 53935, "53935-1.jpg", null, "FNA.dll"),
       // US and Japan.

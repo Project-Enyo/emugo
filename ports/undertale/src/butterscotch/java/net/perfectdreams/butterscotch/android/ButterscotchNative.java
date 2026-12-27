@@ -17,6 +17,11 @@ public final class ButterscotchNative {
   public static native void beginFrame();
   public static native void onKeyDown(int key);
   public static native void onKeyUp(int key);
+  /** Connects a controller, or names it again after the game changed. */
+  public static native void gamepadConnected(int device, String name);
+  /** Buttons count from 0 in GameMaker's order: gp_face1 ... gp_padr. */
+  public static native void gamepadButton(int device, int button, boolean down);
+  public static native void gamepadAxis(int device, int axis, float value);
   public static native int stepAndDraw(int width, int height, float seconds);
   public static native int getTargetFrameHz();
   /** x, y, width and height of the game in the window, as of the last frame. */
