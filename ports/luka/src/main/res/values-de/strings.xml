@@ -1,0 +1,4 @@
+<resources>
+    <string name="luka_unpacking_x">Das Spiel wird ausgepackt: %d%%\nDas passiert nur einmal.</string>
+    <string name="luka_wrong_installer">Diese Luka.exe ist nicht das Installationsprogramm des Spiels oder unvollständig. Kopiere sie noch einmal.</string>
+</resources>

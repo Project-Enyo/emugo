@@ -252,6 +252,12 @@ final class GameMenu {
         menu.dismiss();
         Ports.showGuide(activity, library, info);
       });
+      Ports.Published update = Ports.update(activity, info);
+      if (update != null)
+        manage.action(text(R.string.port_update), text(R.string.port_update_detail), () -> {
+          menu.dismiss();
+          Ports.offerAddOn(activity, info, update.url);
+        });
       if (Ports.installed(activity, info))
         manage.action(text(R.string.port_remove_add_on), text(R.string.port_remove_add_on_detail),
             () -> {

@@ -89,10 +89,14 @@ Ports on the Home screen lists games that run natively from your own files. No g
 | Celeste | `ports/celeste` | the version with `FNA.dll`: Linux, or Windows with the `opengl` beta selected in Steam, and FMOD Engine, see below | .NET, [SDL](https://www.libsdl.org), [FNA3D](https://github.com/FNA-XNA/FNA3D), and [FMOD Engine](https://www.fmod.com) by Firelight Technologies Pty Ltd. from your own package |
 | Stardew Valley | `ports/stardew` | version 1.6, tested with the Linux version | .NET, [SDL](https://www.libsdl.org) and [OpenAL Soft](https://openal-soft.org) |
 | Hollow Knight: Silksong | `ports/silksong` | the Linux version, and Unity's Android package, see below | Unity 6, from your own package |
+| Luka und das geheimnisvolle Silberpferd | `ports/luka` | the installer `Luka.exe`, or the folders `media` and `save` of the installed game | [ReLuka](https://codeberg.org/ReLuka/ReLuka-1) |
 | Super Mario 64 | `ports/mario64` or `n64` | your ROM, US or Japanese version, as `.z64`, `.n64`, `.v64` or `.zip` | [Ghostship](https://github.com/HarbourMasters/Ghostship) |
-| wipEout | `ports/wipeout` | the game data for wipeout-rewrite: the folder `wipeout` | [wipeout-rewrite](https://github.com/phoboslab/wipeout-rewrite) |
 
-The first start copies the game files into the add-on. Silksong is too big for that: all but its small files are read where they are. Super Mario 64 is created from your ROM on the device at that point, which takes a moment. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators.
+The first start copies the game files into the add-on. Silksong is too big for that: all but its small files are read where they are. Super Mario 64 is created from your ROM on the device at that point, which takes a moment, and Luka is unpacked from its installer. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators.
+
+EmuGo! looks for new versions of the add-ons along with its own updates and says when there is one. A port may bring its own cover and background; those of Luka and Super Mario 64 are made from your files when the game first starts.
+
+Luka runs in 4:3 with the pictures of the original, as it was made in 2005. It is in German.
 
 Stardew Valley can be played by touch, and by several people: up to four on one screen, for example on a TV, where Start on another controller joins, and with a friend on another device through Play together in the game menu, nearby or with a code. A farm needs a cabin for each guest; Co-op > Host starts one that has them.
 

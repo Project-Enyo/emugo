@@ -1,0 +1,4 @@
+<resources>
+    <string name="luka_unpacking_x">Unpacking the game: %d%%\nThis happens only once.</string>
+    <string name="luka_wrong_installer">this Luka.exe is not the game\'s installer, or it is not complete. Copy it again.</string>
+</resources>

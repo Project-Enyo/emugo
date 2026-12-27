@@ -25,7 +25,7 @@ final class UpdateChecker {
   static final long INTERVAL_MILLIS = 15 * 60 * 1000L;
   static final String CHANNEL = "updates";
   private static final int JOB_ID = 4801;
-  private static final int NOTIFICATION_ID = 4802;
+  private static final int NOTIFICATION_ID = 4802, PORTS_NOTIFICATION_ID = 4803;
   static final String EXTRA_SHOW_UPDATE = "org.emugo.frontend.SHOW_UPDATE";
   private static volatile boolean busy;
 
@@ -175,8 +175,18 @@ final class UpdateChecker {
           notifyIfNewer(activity);
           return;
         }
+        loadPorts(activity);
+        java.util.List<Ports.Published> ports = Ports.updates(activity);
         Release release = fetch(activity);
-        if (release == null) {
+        if (!newer(activity, release) && !ports.isEmpty()) {
+          NotificationManager manager = activity.getSystemService(NotificationManager.class);
+          if (manager != null) manager.cancel(PORTS_NOTIFICATION_ID);
+          Ports.Published update = ports.get(0);
+          activity.runOnUiThread(() -> {
+            if (!activity.isFinishing())
+              Ports.offerAddOn(activity, Ports.of(update.game), update.url);
+          });
+        } else if (release == null) {
           message(activity, activity.getString(R.string.no_published_release_yet));
         } else if (newer(activity, release)) {
           NotificationManager manager = activity.getSystemService(NotificationManager.class);
@@ -362,6 +372,8 @@ final class UpdateChecker {
 
   /** Posts the update notification once per version. Runs on a worker thread. */
   static void notifyIfNewer(Context context) throws IOException {
+    loadPorts(context);
+    notifyPorts(context);
     Release release = fetch(context);
     if (!newer(context, release)) return;
     if (release.version.equals(prefs(context).getString("updateNotified", ""))) return;
@@ -392,12 +404,48 @@ final class UpdateChecker {
     }, "EmuGo-update-remind").start();
   }
 
-  private static void post(Context base, Release release) {
-    NotificationManager manager = base.getSystemService(NotificationManager.class);
-    if (manager == null) return;
-    // Runs from the background job too, so apply the in-app language here.
+  /** Asks GitHub for the add-ons, if there are any here to update. */
+  private static void loadPorts(Context context) {
+    if (Ports.installedGames(context).isEmpty()) return;
+    try {
+      Ports.published(context);
+    } catch (Exception e) {
+      android.util.Log.w("EmuGo", "Cannot look for updates of the ports", e);
+    }
+  }
+
+  /** One notification for all add-ons, again only when there is another new version. */
+  private static void notifyPorts(Context base) {
+    java.util.List<Ports.Published> updates = Ports.updates(base);
+    if (updates.isEmpty()) return;
+    StringBuilder versions = new StringBuilder(), names = new StringBuilder();
+    for (Ports.Published update : updates) {
+      versions.append(update.game.saveStem).append(' ').append(update.version).append('\n');
+      names.append(names.length() == 0 ? "" : ", ").append(update.game.title);
+    }
+    SharedPreferences prefs = prefs(base);
+    if (versions.toString().equals(prefs.getString("portsNotified", ""))) return;
+    prefs.edit().putString("portsNotified", versions.toString()).apply();
+    Context context = localized(base);
+    post(context, PORTS_NOTIFICATION_ID, context.getString(R.string.port_updates), names.toString(),
+        names.toString());
+  }
+
+  /** The background job has to apply the in-app language itself. */
+  private static Context localized(Context base) {
     L10n.remember(base, new Library(base).get("language", "System"));
-    Context context = L10n.wrap(base);
+    return L10n.wrap(base);
+  }
+
+  private static void post(Context base, Release release) {
+    Context context = localized(base);
+    post(context, NOTIFICATION_ID, context.getString(R.string.emugo_x_is_available, release.version),
+        context.getString(R.string.update_notification_text), changelog(context, release.notes));
+  }
+
+  private static void post(Context context, int id, String title, String text, String longText) {
+    NotificationManager manager = context.getSystemService(NotificationManager.class);
+    if (manager == null) return;
     manager.createNotificationChannel(new NotificationChannel(
         CHANNEL, context.getString(R.string.updates), NotificationManager.IMPORTANCE_DEFAULT));
     Intent open = new Intent(context, MainActivity.class)
@@ -409,14 +457,14 @@ final class UpdateChecker {
         new Notification.Builder(context, CHANNEL)
             .setSmallIcon(context.getResources().getIdentifier(
                 "ic_emugo_mark", "drawable", context.getPackageName()))
-            .setContentTitle(context.getString(R.string.emugo_x_is_available, release.version))
-            .setContentText(context.getString(R.string.update_notification_text))
-            .setStyle(new Notification.BigTextStyle().bigText(changelog(context, release.notes)))
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(new Notification.BigTextStyle().bigText(longText))
             .setContentIntent(tap)
             .setAutoCancel(true)
             .build();
     try {
-      manager.notify(NOTIFICATION_ID, notification);
+      manager.notify(id, notification);
     } catch (SecurityException ignored) {
       // Notifications not allowed (Android 13+ without permission).
     }

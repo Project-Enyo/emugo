@@ -1,5 +1,9 @@
 package org.emugo.port.mario64;
 
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.util.Log;
 import java.io.File;
 import java.io.FileInputStream;
@@ -57,9 +61,7 @@ public final class Mario64Activity extends SdlPortActivity {
     return true;
   }
 
-  @Override
-  protected void prepareGame(File files) throws Exception {
-    File home = home(), data = new File(home, "sm64.o2r"), stamp = new File(home, "created-from");
+  private byte[] rom(File files) throws Exception {
     File[] roms = files.listFiles();
     if (roms == null || roms.length != 1) throw new IOException("ROM");
     byte[] rom;
@@ -69,6 +71,38 @@ public final class Mario64Activity extends SdlPortActivity {
     }
     if (!N64Rom.toConsoleOrder(rom) || !SUPPORTED.contains(sha1(rom)))
       throw new IOException(localized(R.string.unsupported_rom));
+    return rom;
+  }
+
+  /** Mario's head as it is next to the number of lives, before the game's sky. */
+  @Override
+  protected Bitmap artwork(String name, File files) throws Exception {
+    boolean cover = name.equals("cover");
+    if (!cover && !name.equals("banner")) return null;
+    RomPictures pictures = new RomPictures(rom(files));
+    int size = RomPictures.SKY;
+    Bitmap sky = Bitmap.createBitmap(pictures.sky(), size, size, Bitmap.Config.ARGB_8888);
+    Bitmap out = cover ? Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
+                       : Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(out);
+    // Without the water on the cover.
+    Rect part = cover ? new Rect(size / 2, 0, size, size / 2) : new Rect(0, 0, size, size * 9 / 16);
+    canvas.drawBitmap(sky, part, new Rect(0, 0, out.getWidth(), out.getHeight()),
+        new Paint(Paint.FILTER_BITMAP_FLAG));
+    if (cover) {
+      int pixel = 48, margin = (out.getWidth() - RomPictures.HEAD * pixel) / 2;
+      Bitmap head = Bitmap.createBitmap(
+          pictures.head(), RomPictures.HEAD, RomPictures.HEAD, Bitmap.Config.ARGB_8888);
+      canvas.drawBitmap(head, null,
+          new Rect(margin, margin, out.getWidth() - margin, out.getHeight() - margin), new Paint(0));
+    }
+    return out;
+  }
+
+  @Override
+  protected void prepareGame(File files) throws Exception {
+    File home = home(), data = new File(home, "sm64.o2r"), stamp = new File(home, "created-from");
+    byte[] rom = rom(files);
     byte[] recipes;
     try (InputStream in = getAssets().open("ghostship.zip")) {
       recipes = in.readAllBytes();

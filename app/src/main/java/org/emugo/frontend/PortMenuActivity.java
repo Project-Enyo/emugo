@@ -206,6 +206,10 @@ public class PortMenuActivity extends Activity {
     Uri backdrop = mode.equals("Both") || mode.equals("Pause")
         ? MainActivity.artwork(source, ss == null ? null : ss.banner, ii == null ? null : ii.banner)
         : null;
+    TheGamesDb.Info own = PortArtwork.apply(this, library, game, null, this::updateArtwork);
+    if (own != null && own.logo != null) logo = own.logo;
+    if (own != null && own.banner != null && (mode.equals("Both") || mode.equals("Pause")))
+      backdrop = own.banner;
     menu.setArtwork(logo, backdrop);
   }
 

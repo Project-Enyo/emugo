@@ -51,6 +51,16 @@ void port_key(int scancode, bool down);
 /* Moves the left stick while the player does not. */
 void port_stick(int16_t x, int16_t y);
 
+/* ---- Vulkan ----
+ * video.c makes an OpenGL ES screen. A game that draws with Vulkan calls port_vulkan() before it
+ * opens its window and makes its surface on port_screen(), an ANativeWindow. */
+void port_vulkan(void);
+void *port_screen(void);
+/* Then, after each picture: returns once the game may go on, as swapping does for OpenGL. Before
+ * the screen goes, release(user) has to destroy the surface on it; true means that there is a new
+ * screen to make one on. When the game is being closed there may be none any more. */
+bool port_presented(void (*release)(void *), void *user);
+
 /* ---- Provided by each port ---- */
 
 /* Runs the game on its own thread, in the folder of its files, and returns its exit code. */

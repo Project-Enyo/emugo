@@ -7,6 +7,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -83,6 +84,14 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
     return new RectF(0, 0, w, h);
   }
 
+  /**
+   * Width by height of the game's screen, for a game made for one shape: the rest of the device's
+   * screen is left to the border, and picture() is not asked. 0 for the whole screen.
+   */
+  protected float screenShape() {
+    return 0;
+  }
+
   /** The game has ended; on the main thread. */
   protected void gameStopped() {}
 
@@ -104,10 +113,23 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
       // Only the first player may hold the device itself.
       for (int i = 0; i < rumbles.length; i++) rumbles[i] = new Rumble(this, i == 0);
     }
-    view = new SurfaceView(this);
+    float shape = screenShape();
+    view = new SurfaceView(this) {
+      @Override
+      protected void onMeasure(int w, int h) {
+        super.onMeasure(w, h);
+        if (shape <= 0) return;
+        int width = getMeasuredWidth(), height = getMeasuredHeight();
+        setMeasuredDimension(Math.min(width, Math.round(height * shape)),
+            Math.min(height, Math.round(width / shape)));
+      }
+    };
+    if (shape > 0) {
+      view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> setPicture(new RectF(l, t, r, b)));
+    }
     view.getHolder().addCallback(this);
     view.setOnTouchListener((v, event) -> onTouch(event));
-    parent.addView(view, 0, new FrameLayout.LayoutParams(-1, -1));
+    parent.addView(view, 0, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
     message(localized(org.emugo.port.R.string.port_loading));
     new Thread(() -> {
       try {
@@ -206,7 +228,7 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
       height = Math.min(h, MAX_HEIGHT);
       width = Math.round((float) w * height / h);
       holder.setFixedSize(width, height);
-      setPicture(picture(w, h));
+      if (screenShape() <= 0) setPicture(picture(w, h));
     }
     if (w != width || h != height) return;
     Surface surface = holder.getSurface();
@@ -240,7 +262,7 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
       again.run();
       return;
     }
-    RectF area = picture(width, height);
+    RectF area = screenShape() > 0 ? new RectF(0, 0, width, height) : picture(width, height);
     Rect source = new Rect();
     area.round(source);
     Bitmap bitmap = Bitmap.createBitmap(source.width(), source.height(), Bitmap.Config.ARGB_8888);

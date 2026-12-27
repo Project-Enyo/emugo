@@ -11,8 +11,8 @@ Each port is an app of its own that EmuGo! installs and starts. That keeps EmuGo
 | `celeste` | an Android host that runs the game's own `Celeste.exe` with .NET, on SDL, [FNA3D](https://github.com/FNA-XNA/FNA3D) and [MojoShader](https://github.com/icculus/mojoshader), included as submodules | MIT; it contains nothing of FMOD Engine, which players download themselves |
 | `stardew` | an Android host that runs the game's own `Stardew Valley.dll` with .NET, on SDL, OpenAL Soft and [LZ4](https://github.com/lz4/lz4), included as submodules | MIT |
 | `silksong` | an Android host that runs the player's own copy of Hollow Knight: Silksong on Unity's Android player, which comes from a package that players download themselves; [R8](https://r8.googlesource.com/r8) converts its Java part on the device | MIT, R8 is BSD-3-Clause; it contains nothing of Unity or the game |
+| `luka` | an Android host for [ReLuka](https://codeberg.org/ReLuka/ReLuka-1), a rewrite of the engine of Luka und das geheimnisvolle Silberpferd, included as a submodule; the button symbols are Xelu's, CC0 | our part is MIT |
 | `mario64` | an Android host for [Ghostship](https://github.com/HarbourMasters/Ghostship), included as a submodule | MIT |
-| `wipeout` | an Android host for [wipeout-rewrite](https://github.com/phoboslab/wipeout-rewrite), included as a submodule | the host is MIT; wipeout-rewrite states no licence, so settle that before you pass on an APK |
 | `sdl` | [SDL](https://github.com/libsdl-org/SDL), a submodule used by all ports but Undertale | zlib |
 | `openal` | [OpenAL Soft](https://github.com/kcat/openal-soft), a submodule used by Stardew Valley as a library of its own | LGPL-2.0-or-later |
 
@@ -24,7 +24,7 @@ No port contains game files, and none may ever be added to this repository or to
 
 ```sh
 git submodule update --init --recursive --depth 1
-./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:silksong:assembleRelease :ports:mario64:assembleRelease :ports:wipeout:assembleRelease
+./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:silksong:assembleRelease :ports:luka:assembleRelease :ports:mario64:assembleRelease
 ```
 
 Building Celeste also needs FMOD Engine for Android, for its headers and to link to it. It is not part of this repository. Download it from [fmod.com/download](https://www.fmod.com/download) with an account of your own (2.03.16, the version that the add-on accepts) and unpack it once:
@@ -38,7 +38,7 @@ The APK contains none of it: at the first start `FmodPackage` takes the two libr
 
 Silksong needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 for its C# half: `dotnet` in the `PATH` or in `~/.dotnet`, or its path in the variable `DOTNET`.
 
-Super Mario 64 needs CMake 3.31.6 from the Android SDK, and its first build downloads the libraries that Ghostship uses.
+Super Mario 64 and Luka need CMake 3.31.6 from the Android SDK, and their first build downloads the libraries that Ghostship and ReLuka use.
 
 An add-on only starts when it is signed with the same key as EmuGo! itself.
 
@@ -49,6 +49,8 @@ An add-on only starts when it is signed with the same key as EmuGo! itself.
 Fingers arrive as SDL's touch events, or in `port_touch()` if the port has one. Several people at one screen: `players()` in the activity says how many controllers the game tells apart; without it every controller is the first one.
 
 `dotnet.c`, `dotnet.cmake`, `dotnet.gradle` and `DotnetPortActivity` add .NET's Mono runtime for games written in C#: Celeste and Stardew Valley.
+
+A game that draws with Vulkan calls `port_vulkan()` before it opens its window, makes its surface on `port_screen()`, and calls `port_presented()` after each picture. A game made for one shape of screen says so in `screenShape()`; EmuGo!'s border fills the rest.
 
 ### Two devices
 
@@ -64,6 +66,21 @@ EmuGo! connects two devices and carries the UDP packets of a game between them. 
 4. Add the module to `settings.gradle`, the port to `PORTS` in the app's `Ports.java`, its package to `<queries>` in the app's manifest, and a guide that tells players which files go where to both `strings.xml`.
 
 The game runs in the folder of the player's files, copied into the add-on. Whatever it writes to the save folder ends up in `emugo/saves/<title>`. EmuGo!'s menu, borders, screenshots, rumble and the Home button work without further code.
+
+### Cover, background and texts
+
+EmuGo! shows what the game databases know about a game. A port can say it better in `src/main/assets/emugo/info.json`:
+
+```json
+{
+  "cover": "https://example.org/cover.png",
+  "banner": "generated",
+  "description": { "en": "…", "de": "…" },
+  "developer": "…", "publisher": "…", "date": "2005", "genre": "…", "players": "1"
+}
+```
+
+`cover`, `logo` and `banner` replace the pictures of the databases, the texts only fill gaps, and everything is optional. A picture is a link, which each device loads by itself, the path of a file in the add-on's assets, or `generated`. For the last, `artwork()` in the activity draws it from the player's own files when the game starts, and it is kept in `emugo/metadata`. Never put a picture from a game into this repository or an APK.
 
 EmuGo! only starts add-ons that are signed with its own key, as it lends them the whole ROMs folder. A port by someone else therefore has to become part of this repository; for trying it out, build EmuGo! and the port with a key of your own.
 
@@ -85,6 +102,12 @@ Neither the repository nor the add-on contains anything of Unity. At the first s
 
 `managed` is a small C# library that the game loads as one of its own. `Pad.cs` hands it the controller, rumble and the resolution, and `Menus.cs` leaves out what makes no sense on a handheld: Quit, the keyboard and the display settings. It is compiled against `managed/stubs`, which only name the few classes that it uses.
 
+## How Luka runs
+
+ReLuka is written for SDL 3 and Vulkan. `luka/src/main/cpp/sdl3` offers it the part of SDL 3 that it uses, on top of the SDL that all ports share. The build applies `original.patch` to a copy of ReLuka: the submodule stays as it is. The patch leaves out what ReLuka added to the look of the game (its own title, intro and end cards, the tools that Luka builds, ambient occlusion and the wide view), lays the display out for 4:3 again, and lets the game run with Vulkan 1.1 and lose its screen to the game menu.
+
+The game comes as an installer made with NSIS 2. `Installer` unpacks it on the device, with a decoder of its own, as NSIS changed Deflate a little. After changing the patch, build again; for a new version of ReLuka, move the submodule and see whether the patch still applies.
+
 ## How Super Mario 64 runs
 
 The add-on contains no part of the game. EmuGo! looks for the ROM in `ports/mario64` and then in `n64`, and recognises it by the checksum in its header, whatever its name and byte order. At the first start `ExtractProvider` runs Ghostship's extractor, Torch, in a process of its own and creates `sm64.o2r` inside the add-on. That happens again for another ROM or when an update brings new recipes.
@@ -93,10 +116,6 @@ Ghostship's own build file builds the app. `mario64/src/main/cpp/cmake/SDL2Confi
 
 Ghostship's own achievements are left out: `cmake/no_achievements.cmake` swaps their sources for `achievements.cpp`.
 
-## How wipEout runs
-
-`wipeout/src/main/cpp/platform.c` takes the place of wipeout-rewrite's own platform code. Its game data folder is linked to the place where the game looks for it.
-
 ## Releasing
 
-EmuGo! downloads add-ons from the GitHub release with the tag `ports`, under the name `EmuGo-<title>-<version>.apk` (GitHub turns spaces into dots), where the version is the add-on's `versionCode`. Mark that release as a pre-release: the updater treats the newest regular release as a new EmuGo! version. For an update, raise `versionCode` in the port's `build.gradle` and the version in `Ports.java`.
+EmuGo! downloads add-ons from the GitHub release with the tag `ports`, under the name `EmuGo-<title>-<version>.apk` (GitHub turns spaces into dots), where the version is the add-on's `versionCode`. Mark that release as a pre-release: the updater treats the newest regular release as a new EmuGo! version. For an update, raise `versionCode` in the port's `build.gradle` and add the new APK to the release: EmuGo! finds it by itself, with the check for its own updates, and offers it. Raise the version in `Ports.java` as well only if EmuGo! cannot start the older add-on any more; it then has to be updated before the game starts. Keep the APK with that version in the release.

@@ -47,6 +47,10 @@ static SDL_GLContext context;
 static SDL_Joystick *pads[PADS];
 static bool pad_failed, quit_sent, focused;
 static int16_t stick_x, stick_y;
+static bool vulkan; /* the game draws by itself */
+static void (*vulkan_release)(void *);
+static void *vulkan_user;
+static bool dropped; /* the surface, since the last picture */
 
 static void release_window(void *window) {
 #ifndef EMUGO_OFFSCREEN
@@ -120,6 +124,7 @@ void port_playstation_prompts(bool value) { playstation = value; }
 /* ---- Window ---- */
 
 static void drop_surface(_THIS) {
+    if (vulkan && shown && vulkan_release) vulkan_release(vulkan_user);
     if (surface != EGL_NO_SURFACE) {
         /* The context stays current without a surface where the driver can do that. */
         SDL_EGL_MakeCurrent(_this, EGL_NO_SURFACE, NULL);
@@ -128,9 +133,14 @@ static void drop_surface(_THIS) {
     }
     if (shown != wanted) release_window(shown);
     shown = NULL;
+    dropped = true;
 }
 
 static bool make_surface(_THIS) {
+    if (vulkan) {
+        shown = wanted;
+        return true;
+    }
 #ifdef EMUGO_OFFSCREEN
     surface = SDL_EGL_CreateOffscreenSurface(_this, width, height);
 #else
@@ -249,8 +259,7 @@ static void delete_context(_THIS, SDL_GLContext value) {
     SDL_EGL_DeleteContext(_this, value);
 }
 
-static int swap_window(_THIS, SDL_Window *window) {
-    int result = surface != EGL_NO_SURFACE ? SDL_EGL_SwapBuffers(_this, surface) : 0;
+static void after_picture(_THIS) {
     if (!drawn) {
         pthread_mutex_lock(&lock);
         drawn = true;
@@ -258,7 +267,28 @@ static int swap_window(_THIS, SDL_Window *window) {
         if (port_drawn) port_drawn();
     }
     gate(_this);
+}
+
+static int swap_window(_THIS, SDL_Window *window) {
+    int result = surface != EGL_NO_SURFACE ? SDL_EGL_SwapBuffers(_this, surface) : 0;
+    after_picture(_this);
     return result;
+}
+
+/* ---- Vulkan ---- */
+
+void port_vulkan(void) { vulkan = true; }
+
+void *port_screen(void) { return shown; }
+
+bool port_presented(void (*release)(void *), void *user) {
+    vulkan_release = release;
+    vulkan_user = user;
+    void *before = shown;
+    dropped = false;
+    after_picture(SDL_GetVideoDevice());
+    vulkan_release = NULL; /* the game may be gone by the time its window closes */
+    return shown && (dropped || shown != before);
 }
 
 /* ---- Events ---- */

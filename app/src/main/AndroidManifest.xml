@@ -26,8 +26,8 @@
         <package android:name="org.emugo.port.undertale" />
         <package android:name="org.emugo.port.celeste" />
         <package android:name="org.emugo.port.demo" />
+        <package android:name="org.emugo.port.luka" />
         <package android:name="org.emugo.port.mario64" />
-        <package android:name="org.emugo.port.wipeout" />
         <package android:name="org.emugo.port.stardew" />
         <package android:name="org.emugo.port.silksong" />
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>

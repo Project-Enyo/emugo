@@ -74,6 +74,10 @@ public abstract class PortActivity extends Activity {
   public static final String EXTRA_MENU_KEYS = "org.emugo.port.MENU_KEYS";
   /** The player icon for the border. */
   public static final String EXTRA_AVATAR = "org.emugo.port.AVATAR";
+  /** Folder for pictures of the game that the add-on makes itself; a document in the lent tree. */
+  public static final String EXTRA_ARTWORK = "org.emugo.port.ARTWORK";
+  /** The names of the files to make there. */
+  public static final String EXTRA_PICTURES = "org.emugo.port.PICTURES";
   // EmuGo!'s look; sent at the start and again with each result of the menu.
   public static final String EXTRA_BORDERS = "org.emugo.port.BORDERS";
   public static final String EXTRA_FOREGROUND = "org.emugo.port.FOREGROUND";
@@ -146,6 +150,35 @@ public abstract class PortActivity extends Activity {
 
   /** Whatever has to happen between copying the files and the game's start; in the background. */
   protected void prepareGame(File files) throws Exception {}
+
+  /**
+   * A picture of the game from the player's own files, for each one that assets/emugo/info.json
+   * calls "generated": "cover", "logo" or "banner". In the background, after prepareGame.
+   */
+  protected Bitmap artwork(String name, File files) throws Exception {
+    return null;
+  }
+
+  private void makeArtwork(Tree tree, File files) {
+    Uri folder = uri(EXTRA_ARTWORK);
+    String[] names = getIntent().getStringArrayExtra(EXTRA_PICTURES);
+    if (folder == null || names == null) return;
+    for (String name : names) {
+      File file = new File(getCacheDir(), name);
+      try {
+        Bitmap picture = artwork(name.replaceAll(".*-|\\..*", ""), files);
+        if (picture == null) continue;
+        try (OutputStream out = Files.newOutputStream(file.toPath())) {
+          picture.compress(Bitmap.CompressFormat.JPEG, 92, out);
+        }
+        tree.write(tree.create(folder, name, false), file);
+      } catch (Exception e) {
+        Log.w(TAG, "Cannot make " + name, e);
+      } finally {
+        file.delete();
+      }
+    }
+  }
 
   /** What the player reads while prepareGame runs. */
   protected final void preparing(int text) {
@@ -255,6 +288,7 @@ public abstract class PortActivity extends Activity {
         saves.sync();
         if (files != null) playerFiles(new PlayerFiles(tree, files, markers()));
         prepareGame(gameFolder);
+        makeArtwork(tree, gameFolder);
         runOnUiThread(() -> {
           if (isFinishing() || isDestroyed()) return;
           status.setVisibility(View.GONE);

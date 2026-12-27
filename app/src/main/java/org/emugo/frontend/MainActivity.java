@@ -329,6 +329,8 @@ public class MainActivity extends Activity {
     if (videoWallpaper != null)
       videoWallpaper.resume();
     UpdateChecker.resumePendingInstall(this);
+    PortArtwork.retry();
+    if (Ports.isPort(focusedGame)) showGameInfo();
     immersive();
     Brightness.apply(this, getWindow());
     updateSecond();
@@ -1121,7 +1123,9 @@ public class MainActivity extends Activity {
     for (int index = gamePage * GAMES_PER_PAGE; index < end; index++) {
       Library.Game game = games.get(index);
       boolean favourite = favourites.contains(Library.favouriteKey(game));
-      gameRows.put(row((favourite ? HEART : "") + game.title, "", () -> launch(game)), game);
+      String value = ports && Ports.update(this, Ports.of(game)) != null
+          ? getString(R.string.port_update_available) : "";
+      gameRows.put(row((favourite ? HEART : "") + game.title, value, () -> launch(game)), game);
     }
     if (pages > 1) {
       if (gamePage > 0)
@@ -1166,10 +1170,13 @@ public class MainActivity extends Activity {
       Ports.Port port = Ports.of(entry.game);
       boolean installed = Ports.installed(this, port);
       row(entry.game.title,
-          installed ? getString(R.string.port_installed)
+          installed && entry.version > Ports.installedVersion(this, port)
+              ? getString(R.string.port_update_available)
+              : installed ? getString(R.string.port_installed)
                     : android.text.format.Formatter.formatShortFileSize(this, entry.size),
           () -> {
-            if (Ports.installed(this, port)) launch(entry.game);
+            long version = Ports.installedVersion(this, port);
+            if (version >= entry.version) launch(entry.game);
             else Ports.offerAddOn(this, port, entry.url);
           });
     }
@@ -2227,6 +2234,8 @@ public class MainActivity extends Activity {
    * store page first, with the game databases filling in what it lacks (Android games only).
    */
   private TheGamesDb.Info combinedInfo(Library.Game game) {
+    if (Ports.isPort(game))
+      return PortArtwork.apply(this, library, game, databaseInfo(game), this::showGameInfo);
     if (!Library.isApp(game)) return databaseInfo(game);
     String pkg = game.saveStem;
     AppDetails.Info store = appDetails.remembered(pkg);

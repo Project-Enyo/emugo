@@ -3,6 +3,7 @@ package org.emugo.frontend;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -22,6 +23,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.emugo.shared.N64Rom;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -94,17 +96,18 @@ final class Ports {
       // US and Japan.
       new Port("Super Mario 64", "mario64", "Mario64Activity", "Ghostship", 2,
           R.string.port_guide_mario64, 216, "216-1.jpg", "n64", "635A2BFF8B022326", "4EAA3D0E74757C24"),
-      new Port("wipEout", "wipeout", "WipeoutActivity", "wipeout-rewrite", 1,
-          R.string.port_guide_wipeout, 17233, "17233-1.png", null, "sound/wipeout.vb"),
       new Port("Stardew Valley", "stardew", "StardewActivity", ".NET, SDL & OpenAL Soft", 1,
           R.string.port_guide_stardew, 35320, "35320-1.jpg", null, "Stardew Valley.dll")
           .together(24642),
       new Port("Hollow Knight: Silksong", "silksong", "SilksongActivity", "Unity, from your own package", 1,
           R.string.port_guide_silksong, 101643, "101643-1.jpg", null,
           "Hollow Knight Silksong_Data/globalgamemanagers"),
+      new Port("Luka und das geheimnisvolle Silberpferd", "luka", "LukaActivity", "ReLuka", 1,
+          R.string.port_guide_luka, 0, null, null, "media/media.cfg", "Luka.exe"),
       // The template for new ports; it needs no files.
       new Port("Demo", "demo", "DemoActivity", "SDL", 1, R.string.port_guide_demo, 0,
           null, null).together(24643)};
+  private static final String LIST = "portsJson", LIST_ETAG = "portsEtag";
   private static final int MAX_DEPTH = 5;
   private static final String RELEASE =
       "https://api.github.com/repos/Project-Enyo/emugo/releases/tags/ports";
@@ -132,17 +135,67 @@ final class Ports {
     c.setReadTimeout(15000);
     c.setRequestProperty("Accept", "application/vnd.github+json");
     c.setRequestProperty("User-Agent", Version.userAgent(context));
-    String text;
+    // An unchanged list answers 304, which GitHub does not count against its hourly limit.
+    SharedPreferences prefs = context.getSharedPreferences("local", 0);
+    String etag = prefs.getString(LIST_ETAG, null), text = prefs.getString(LIST, null);
+    if (etag != null && text != null) c.setRequestProperty("If-None-Match", etag);
     try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
       int status = c.getResponseCode();
       if (status == 404) return new ArrayList<>();
-      if (status != 200) throw new IOException("HTTP " + status);
-      try (InputStream in = c.getInputStream()) {
-        text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+      if (status != 304 || text == null) {
+        if (status != 200) throw new IOException("HTTP " + status);
+        try (InputStream in = c.getInputStream()) {
+          text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        prefs.edit().putString(LIST, text).putString(LIST_ETAG, c.getHeaderField("ETag")).apply();
       }
     } finally {
       c.disconnect();
     }
+    return known = parse(text);
+  }
+
+  /** The list as it was last loaded. */
+  private static volatile List<Published> known;
+
+  private static List<Published> known(Context context) {
+    List<Published> list = known;
+    if (list != null) return list;
+    String text = context.getSharedPreferences("local", 0).getString(LIST, null);
+    try {
+      list = text == null ? new ArrayList<>() : parse(text);
+    } catch (JSONException e) {
+      list = new ArrayList<>();
+    }
+    return known = list;
+  }
+
+  /** A newer version of an installed add-on, as far as is known without asking GitHub, or null. */
+  static Published update(Context context, Port port) {
+    long installed = installedVersion(context, port);
+    if (installed == 0) return null;
+    for (Published entry : known(context))
+      if (of(entry.game) == port && entry.version > installed) return entry;
+    return null;
+  }
+
+  static List<Published> updates(Context context) {
+    List<Published> out = new ArrayList<>();
+    for (Port port : PORTS) {
+      Published update = update(context, port);
+      if (update != null) out.add(update);
+    }
+    return out;
+  }
+
+  /** The newest published add-on, or the one that this EmuGo! was made for. */
+  private static String newestUrl(Context context, Port port) {
+    for (Published entry : known(context))
+      if (of(entry.game) == port && entry.version >= port.version) return entry.url;
+    return port.apkUrl();
+  }
+
+  private static List<Published> parse(String text) throws JSONException {
     JSONArray assets = new JSONObject(text).getJSONArray("assets");
     List<Published> out = new ArrayList<>();
     // Only ports this EmuGo! knows: it must be able to say which files they need.
@@ -198,7 +251,8 @@ final class Ports {
     return installedVersion(context, port) > 0;
   }
 
-  private static long installedVersion(Context context, Port port) {
+  /** 0 if it is not installed. */
+  static long installedVersion(Context context, Port port) {
     try {
       return context.getPackageManager().getPackageInfo(port.pkg, 0).getLongVersionCode();
     } catch (PackageManager.NameNotFoundException e) {
@@ -216,7 +270,8 @@ final class Ports {
     Port port = of(game);
     DiscordPresence.avatarUrl(activity); // refreshes the remembered avatar on the main thread
     new Thread(() -> {
-      Uri files = null, rom = null, saves = null, screenshots = null;
+      Uri files = null, rom = null, saves = null, screenshots = null, artwork = null;
+      List<String> pictures = new ArrayList<>();
       boolean found = false, answers = true;
       try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
         files = library.ensureFolderIn(library.ensureFolderIn(library.rootDocument(), "ports"),
@@ -234,11 +289,17 @@ final class Ports {
         if (found) {
           saves = library.ensureFolderIn(library.ensureFolder("saves"), port.fileName);
           screenshots = library.ensureFolder(Screenshots.FOLDER);
+          artwork = library.ensureFolder("metadata");
+          pictures = PortArtwork.toGenerate(activity, library, port, artwork);
         } else {
           answers = library.storageAnswers();
         }
       }
       Uri filesFolder = files, romFile = rom, savesFolder = saves, shotsFolder = screenshots;
+      Intent extras = new Intent();
+      if (!pictures.isEmpty())
+        extras.putExtra("org.emugo.port.ARTWORK", artwork.toString())
+            .putExtra("org.emugo.port.PICTURES", pictures.toArray(new String[0]));
       Bitmap avatar = found ? PlayerAvatar.current(activity, library) : null;
       boolean ready = found, noAnswer = !answers;
       activity.runOnUiThread(() -> {
@@ -252,10 +313,10 @@ final class Ports {
         if (gone) return;
         if (noAnswer) PocketNotice.show(activity, R.string.port_storage_busy);
         else if (!ready) showGuide(activity, library, port);
-        else if (installedVersion(activity, port) < port.version) offerAddOn(activity, port, port.apkUrl());
+        else if (installedVersion(activity, port) < port.version) offerAddOn(activity, port, newestUrl(activity, port));
         else if (savesFolder == null)
           PocketNotice.show(activity, R.string.port_no_save_folder);
-        else start(activity, library, game, port, filesFolder, romFile, savesFolder, shotsFolder, avatar, session);
+        else start(activity, library, game, port, filesFolder, romFile, savesFolder, shotsFolder, avatar, session, extras);
       });
     }, "EmuGo-port").start();
   }
@@ -342,7 +403,8 @@ final class Ports {
   }
 
   private static void start(Activity activity, Library library, Library.Game game, Port port,
-      Uri files, Uri rom, Uri saves, Uri screenshots, Bitmap avatar, NetSession session) {
+      Uri files, Uri rom, Uri saves, Uri screenshots, Bitmap avatar, NetSession session,
+      Intent extras) {
     if (activity.getPackageManager().checkSignatures(activity.getPackageName(), port.pkg)
         != PackageManager.SIGNATURE_MATCH) {
       PocketNotice.show(activity, R.string.port_wrong_signature);
@@ -367,6 +429,9 @@ final class Ports {
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                             | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+    intent.putExtras(extras);
+    String cover = PortArtwork.coverLink(port);
+    if (extras.hasExtra("org.emugo.port.ARTWORK")) PortArtwork.forget(port);
     if (rom != null) intent.putExtra("org.emugo.port.ROM", rom.toString());
     if (screenshots != null) intent.putExtra("org.emugo.port.SCREENSHOTS", screenshots.toString());
     addLook(activity, library, intent);
@@ -403,7 +468,7 @@ final class Ports {
     PlayHistory.openedGame(library, game);
     if (covers) {
       DiscordPresence.playingApp(activity, port.pkg, port.title, Library.PORTS.name);
-      if (port.cover != null) DiscordPresence.appImage(port.pkg, port.cover);
+      if (cover != null) DiscordPresence.appImage(port.pkg, cover);
     }
   }
 

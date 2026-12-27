@@ -13,10 +13,6 @@
 	path = ports/celeste/mojoshader
 	url = https://github.com/icculus/mojoshader.git
 	shallow = true
-[submodule "ports/wipeout/wipeout-rewrite"]
-	path = ports/wipeout/wipeout-rewrite
-	url = https://github.com/phoboslab/wipeout-rewrite.git
-	shallow = true
 [submodule "ports/mario64/ghostship"]
 	path = ports/mario64/ghostship
 	url = https://github.com/HarbourMasters/Ghostship.git
@@ -29,3 +25,7 @@
 [submodule "ports/stardew/lz4"]
 	path = ports/stardew/lz4
 	url = https://github.com/lz4/lz4.git
+[submodule "ports/luka/reluka"]
+	path = ports/luka/reluka
+	url = https://codeberg.org/ReLuka/ReLuka-1.git
+	shallow = true

@@ -1,0 +1,77 @@
+plugins { id 'com.android.application' }
+
+def generated = layout.buildDirectory.dir('generated/assets').get().asFile
+def libraryNotices = layout.buildDirectory.dir('generated/libraryNotices').get().asFile
+// Where ReLuka's build puts the libraries it downloads.
+def libraries = layout.buildDirectory.dir('libraries').get().asFile
+
+android {
+    namespace 'org.emugo.port.luka'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'org.emugo.port.luka'
+        minSdk 29
+        targetSdk 35
+        // Raise it for each release: EmuGo! offers the newest one it finds. See ports/README.md.
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                targets 'emugo_luka'
+                arguments '-DANDROID_STL=c++_static', "-DFETCHCONTENT_BASE_DIR=${libraries}"
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        release {
+            // The same key as EmuGo! itself: only then may EmuGo! start the port.
+            storeFile System.getenv('SIGNING_KEYSTORE') ? file(System.getenv('SIGNING_KEYSTORE')) : null
+            storePassword System.getenv('SIGNING_STORE_PASSWORD')
+            keyAlias System.getenv('SIGNING_KEY_ALIAS') ?: 'upload'
+            keyPassword System.getenv('SIGNING_KEY_PASSWORD') ?: System.getenv('SIGNING_STORE_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('SIGNING_KEYSTORE')) signingConfig signingConfigs.release
+        }
+    }
+    sourceSets.main.assets.srcDirs generated, libraryNotices
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.31.6' } }
+}
+
+dependencies { implementation project(':ports:common') }
+
+// Of ReLuka's own pictures only the controller's button symbols: the rest comes from the game.
+def packAssets = tasks.register('packAssets', Sync) {
+    into generated
+    into('prompts') { from('reluka/assets') { include 'xelu_prompts*.tga' } }
+    into('notices') {
+        from('../sdl/LICENSE.txt') { rename { 'SDL-LICENSE.txt' } }
+        from('reluka/assets/XELU_README.txt') { rename { 'Xelu-LICENSE.txt' } }
+    }
+}
+
+// The downloaded libraries are only there after the native build.
+def packLibraryNotices = tasks.register('packLibraryNotices', Sync) {
+    into libraryNotices
+    into('notices') {
+        from(libraries) {
+            include '*-src/LICENSE*', '*-src/COPYRIGHT', '*-src/copying.txt'
+            eachFile { it.path = it.path.replaceFirst('-src/.*', '-LICENSE.txt') }
+            includeEmptyDirs = false
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == 'preBuild') dependsOn packAssets
+    if (name == 'packLibraryNotices') dependsOn tasks.matching { it.name.startsWith('buildCMakeRel') }
+    if (name ==~ /(merge|package).*Assets|.*[lL]int.*/) dependsOn packLibraryNotices
+}

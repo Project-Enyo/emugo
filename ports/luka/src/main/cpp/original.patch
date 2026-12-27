@@ -1,0 +1,506 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5f51c25..70fe8c0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -15,7 +15,7 @@ option(RELUKA_INDIGO "Build for the Project Indigo console" OFF)
+ include(cmake/Dependencies.cmake)
+ include(cmake/Shaders.cmake)
+ 
+-add_executable(reluka
++add_library(reluka STATIC
+   src/main.cpp
+   src/core/log.cpp
+   src/core/vfs.cpp
+diff --git a/cmake/Shaders.cmake b/cmake/Shaders.cmake
+index bedb6b0..f92ea9c 100644
+--- a/cmake/Shaders.cmake
++++ b/cmake/Shaders.cmake
+@@ -13,7 +13,7 @@ function(reluka_add_shaders target)
+     set(hdr ${out_dir}/${name}.hpp)
+     add_custom_command(
+       OUTPUT ${hdr}
+-      COMMAND ${GLSLC} --target-env=vulkan1.2 -O -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders -o ${spv} ${CMAKE_CURRENT_SOURCE_DIR}/${src}
++      COMMAND ${GLSLC} --target-env=vulkan1.1 -O -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders -o ${spv} ${CMAKE_CURRENT_SOURCE_DIR}/${src}
+       COMMAND ${CMAKE_COMMAND} -DSPV=${spv} -DHDR=${hdr} -DIDENT=${ident}
+               -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpirv.cmake
+       DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${src} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.glsl
+diff --git a/src/assets/ogre_material.cpp b/src/assets/ogre_material.cpp
+index c1da9f9..2ef4d06 100644
+--- a/src/assets/ogre_material.cpp
++++ b/src/assets/ogre_material.cpp
+@@ -72,9 +72,9 @@ std::unique_ptr<Node> buildTree(std::string_view src) {
+ 
+ float num(const std::vector<std::string>& w, size_t i, float def = 0.0f) {
+   if (i >= w.size()) return def;
+-  float v = def;
+-  std::from_chars(w[i].data(), w[i].data() + w[i].size(), v);
+-  return v;
++  char* end = nullptr;
++  const float v = std::strtof(w[i].c_str(), &end);
++  return end != w[i].c_str() ? v : def;
+ }
+ 
+ glm::vec4 colour(const std::vector<std::string>& w) {
+diff --git a/src/core/config.cpp b/src/core/config.cpp
+index 9fd28b8..563cf84 100644
+--- a/src/core/config.cpp
++++ b/src/core/config.cpp
+@@ -1,7 +1,7 @@
+ #include <algorithm>
+ #include "core/config.hpp"
+ 
+-#include <charconv>
++#include <cstdlib>
+ #include <fstream>
+ #include <map>
+ #include <sstream>
+@@ -22,9 +22,9 @@ template <class T>
+ void parseNumber(const std::map<std::string, std::string>& kv, const char* key, T& out) {
+   auto it = kv.find(key);
+   if (it == kv.end()) return;
+-  T v{};
+-  auto [p, ec] = std::from_chars(it->second.data(), it->second.data() + it->second.size(), v);
+-  if (ec == std::errc()) out = v;
++  char* end = nullptr;
++  const T v = static_cast<T>(std::strtod(it->second.c_str(), &end));
++  if (end != it->second.c_str()) out = v;
+   else log::warn("reluka.ini: ungültiger Wert für {}: {}", key, it->second);
+ }
+ 
+diff --git a/src/game/main_menu.cpp b/src/game/main_menu.cpp
+index 01a9633..7725aa3 100644
+--- a/src/game/main_menu.cpp
++++ b/src/game/main_menu.cpp
+@@ -531,40 +531,8 @@ void MainMenu::build(glm::vec2 extent, Renderer& renderer, std::vector<Renderer:
+ 
+   const bool title = !inGame_;
+   if (title) {
+-    // A soft darkening at the top keeps the title readable over the live scene.
+-    for (int i = 0; i < 8; ++i) {
+-      const float y0 = extent.y * 0.04f * float(i), y1 = extent.y * 0.04f * float(i + 1);
+-      quads.push_back({"", 0, y0, extent.x, y1, 0, 0, 1, 1, uint32_t(0x40 - i * 8) << 24});
+-    }
+-    if (page_ != Page::Credits && page_ != Page::Backdrop) {
+-      // Title as on the original screen: LUKA y 92..162, the subtitle below, centered.
+-      // title_luka_remaster.tga is assets/title_luka.svg (viewBox 110 80 1060 290, letters
+-      // from y 104 to 336) rendered at 2x.
+-      // Page::Logo (developer option for the trailer's end) shows it alone, larger and lower.
+-      const float k = page_ == Page::Logo ? 1.8f : 1.0f;
+-      const float lukaY = page_ == Page::Logo ? 205.0f : 92.0f;
+-      const float unit = 70.0f / 232.0f * s * k;
+-      const float cx = frame.x + 320.0f * s;
+-      const float lukaTop = frame.y + (lukaY - 144.0f) * s - (104.0f - 80.0f) * unit;
+-      quads.push_back({"title_luka_remaster.tga", cx - 530.0f * unit, lukaTop, cx + 530.0f * unit,
+-                       lukaTop + 290.0f * unit, 0, 0, 1, 1, kWhite});
+-      const float height = 34.0f * s * k;
+-      const Renderer::TitleImage image = renderer.titleImage(int(std::round(height)));
+-      if (!image.texture.empty()) {
+-        const float h = height * image.heightRatio, w = h * image.aspect;
+-        const float top = frame.y + (lukaY + (171.0f - 92.0f) * k - 144.0f) * s - (h - height) * 0.5f;
+-        quads.push_back({image.texture, cx - w * 0.5f, top, cx + w * 0.5f, top + h, 0, 0, 1, 1, kWhite});
+-      }
+-    }
+-    const float logo = std::round(76.0f * s);
+-    const float margin = std::round(14.0f * s);
+-    quads.push_back({"deck13_logo.tga#black", extent.x - logo - margin, extent.y - logo - margin, extent.x - margin,
+-                     extent.y - margin, 0, 0, 1, 1, kWhite});
+-    if (page_ != Page::Credits) {
+-      const float size = std::max(16.0f, 20.0f * s);
+-      texts.push_back({"Original game by Deck13, ported by koyu", margin, extent.y - margin - 0.3f * size, size,
+-                       0xffe8f4ffu, 0, true});
+-    }
++    // The original title screen: LUKA, the subtitle and the logo of Deck13 are part of the picture.
++    quads.push_back({"menu_background.tga", 0, 0, extent.x, extent.y, 0, 0, 1, 1, kWhite});
+   } else if (page_ != Page::Loading) {
+     quads.push_back({"", 0, 0, extent.x, extent.y, 0, 0, 1, 1, 0x80000000u});
+   }
+diff --git a/src/main.cpp b/src/main.cpp
+index e1e8420..22d8523 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -166,7 +166,9 @@ int main(int argc, char** argv) {
+   if (platform::kIndigo) settings.ssao = false;  // V3DV budget; reluka.ini can still enable it
+   const auto settingsFile = platform::configDir() / "reluka.ini";
+   settings.load(settingsFile);
+-  if (platform::kIndigo) settings.windowMode = WindowMode::Borderless;
++  // As the original looked.
++  settings.ssao = settings.wideView = false;
++  settings.windowMode = WindowMode::Borderless;
+   if (opt.noSsao) settings.ssao = false;
+ 
+   const auto dataDir = platform::dataDir();
+@@ -253,6 +255,7 @@ int main(int argc, char** argv) {
+                                            "atmo_street.ogg", {}};
+     auto titleScenery = [&]() {
+       TitleScene::Scenery scenery;
++      return scenery;  // the forest, like the picture of the original title screen
+       if (opt.titleScenery == "park") return kParkScenery;
+       if (opt.titleScenery == "lukas_home") return kHomeScenery;
+       if (opt.titleScenery == "police") return kPoliceScenery;
+@@ -299,8 +302,7 @@ int main(int argc, char** argv) {
+         if (!menu.visible()) return;
+         menu.setLoadingProgress(p);
+         showMenuFrame();
+-        if (title && title->isOpen()) title->draw();
+-        else renderer.drawFrame(RenderView{}, RenderEnvironment{}, {});
++        renderer.drawFrame(RenderView{}, RenderEnvironment{}, {});
+         SDL_PumpEvents();
+       };
+       progress(0.02f);
+@@ -320,7 +322,7 @@ int main(int argc, char** argv) {
+       }
+       // Its textures are cached by now; the game resolves resources without the forest group.
+       if (title) title->releaseLocationGroup();
+-      renderer.setIntroImage(male ? "intro_william_remaster.tga" : "intro_katharina_remaster.tga");
++      renderer.setIntroImage(male ? "intro_william.tga" : "intro_katharina.tga");
+       gameWorld = std::make_unique<game::World>(vfs, renderer, audio.get(), settings);
+       progress(0.35f);
+       gameWorld->initGame(male, skin);
+@@ -460,17 +462,17 @@ int main(int argc, char** argv) {
+     auto introSkipArmedAt = std::chrono::steady_clock::now();
+     auto last = std::chrono::steady_clock::now();
+     const auto start = last;
+-    // Gameplay HUD on a 1365x768 reference canvas (16:9 at 768 lines), scaled uniformly.
++    // Gameplay HUD on the original 1024x768 screen, scaled uniformly.
+     struct HudLayout {
+       float scale, left, top;
+     };
+     auto hudLayout = [&]() {
+       const float w = float(renderer.extent().width), h = float(renderer.extent().height);
+-      const float scale = std::min(w / 1365.0f, h / 768.0f);
+-      return HudLayout{scale, (w - 1365.0f * scale) * 0.5f, (h - 768.0f * scale) * 0.5f};
++      const float scale = std::min(w / 1024.0f, h / 768.0f);
++      return HudLayout{scale, (w - 1024.0f * scale) * 0.5f, (h - 768.0f * scale) * 0.5f};
+     };
+     constexpr float kButtonY = 694.0f, kButton = 66.0f;
+-    constexpr float kBackpackX = 10.0f, kHelpX = 1213.0f, kMenuX = 1289.0f;
++    constexpr float kBackpackX = 10.0f, kHelpX = 872.0f, kMenuX = 948.0f;
+     constexpr float kItemX = 86.0f, kItemY = 700.0f, kItemSize = 58.0f, kItemStep = 62.0f;
+     constexpr size_t kItemSlots = 8;
+     constexpr float kArrowX = kItemX + kItemStep * float(kItemSlots) + 2.0f;
+@@ -637,7 +639,10 @@ int main(int argc, char** argv) {
+             }
+           }
+         }
+-        if (e.type == SDL_EVENT_QUIT && !platform::kIndigo) running = false;
++        if (e.type == SDL_EVENT_QUIT) {
++          if (gameWorld && settings.autosave) game::writeSave(*gameWorld);
++          running = false;
++        }
+         if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) renderer.onResize();
+         // Remember the normal window size and the maximized state for the next start.
+         if (e.type == SDL_EVENT_WINDOW_MAXIMIZED) settings.maximized = true;
+@@ -676,7 +681,7 @@ int main(int argc, char** argv) {
+           if (!fs) SDL_SetWindowFullscreenMode(window, nullptr);
+           if (SDL_SetWindowFullscreen(window, !fs)) {
+             settings.windowMode = fs ? WindowMode::Windowed : WindowMode::Borderless;
+-            if (!platform::kIndigo) settings.save(settingsFile);
++            settings.save(settingsFile);
+           }
+         }
+       }
+@@ -746,11 +751,11 @@ int main(int argc, char** argv) {
+           }
+           SDL_SyncWindow(window);
+           renderer.onResize();
+-          if (!platform::kIndigo) settings.save(settingsFile);
++          settings.save(settingsFile);
+         }
+         if (result.settingsChanged) {
+           applyVolumes();
+-          if (!platform::kIndigo) settings.save(settingsFile);
++          settings.save(settingsFile);
+         }
+         if (result.save && gameWorld) {
+           // The game menu pauses free play, so this is always a saveable moment.
+@@ -1234,8 +1239,8 @@ int main(int argc, char** argv) {
+         showMenuFrame();
+         if (title && title->isOpen()) {
+           title->update(dt);
+-          title->draw();
+-        } else renderer.drawFrame(RenderView{}, RenderEnvironment{}, {});
++        }
++        renderer.drawFrame(RenderView{}, RenderEnvironment{}, {});
+       } else if (gameWorld) {
+         std::vector<RenderInstance> instances;
+         RenderEnvironment env;
+@@ -1328,7 +1333,7 @@ int main(int argc, char** argv) {
+           // Every crest won so far, the first on the right and each new one to the left of it.
+           for (int crest = 1; crest <= std::clamp(presentation.crest, 0, 6); ++crest)
+             hud.push_back({std::format("{}_status_{}.tga", gameWorld->isMale() ? "coat_of_arms" : "brooch", crest),
+-                           1283.0f - 84.0f * float(crest - 1), 8, 72, 72});
++                           942.0f - 84.0f * float(crest - 1), 8, 72, 72});
+           hud.push_back({"backpack.tga", kBackpackX, kButtonY, kButton, kButton});
+           hud.push_back({hudHover == HudHelp ? "questlog_a.tga" : "questlog_p.tga", kHelpX, kButtonY, kButton, kButton});
+           hud.push_back({hudHover == HudMenu ? "menu_button_a.tga" : "menu_button_p.tga", kMenuX, kButtonY, kButton,
+@@ -1443,7 +1448,7 @@ int main(int argc, char** argv) {
+           savedIndicator = std::max(0.0f, savedIndicator - dt);
+           const HudLayout l = hudLayout();
+           const uint32_t alpha = uint32_t(std::min(1.0f, savedIndicator * 2.0f) * 255.0f) << 24;
+-          const float x = l.left + 1290.0f * l.scale, y = l.top + 630.0f * l.scale, size = 48.0f * l.scale;
++          const float x = l.left + 949.0f * l.scale, y = l.top + 630.0f * l.scale, size = 48.0f * l.scale;
+           uiQuads.push_back({"save.tga", x, y, x + size, y + size, 0, 0, 1, 1, 0x00ffffffu | alpha});
+           uiTexts.push_back({"Gespeichert", x - 8.0f * l.scale, y + size * 0.65f, 20.0f * l.scale, 0x00ffffffu | alpha, 2,
+                              true});
+@@ -1453,7 +1458,6 @@ int main(int argc, char** argv) {
+         if (const auto& pres = gameWorld->presentation(); pres.extro) {
+           // Luka::Application::prepareExtro in the 4:3 area: the statue stretched over the screen,
+           // the epitaph (512 x 256 in the 4:3 area) and "Ende" in the middle.
+-          // The epitaph is the remastered card in the style of the intro card.
+           const float w = float(renderer.extent().width), h = float(renderer.extent().height);
+           const float s = std::min(w / 1024.0f, h / 768.0f);
+           const float left = (w - 1024.0f * s) * 0.5f, top = (h - 768.0f * s) * 0.5f;
+@@ -1470,7 +1474,7 @@ int main(int argc, char** argv) {
+           const float bgX = (w - bgW) * 0.5f, bgY = (h - bgH) * 0.08f;
+           uiQuads.push_back({male ? "willi_final.tga" : "kati_final.tga", bgX, bgY, bgX + bgW, bgY + bgH,
+                              0, 0, 1, 1, alphaOf("Luka/ExtroBackgroundWnd")});
+-          uiQuads.push_back({male ? "extro_william_remaster.tga" : "extro_katharina_remaster.tga", left + 256.0f * s,
++          uiQuads.push_back({male ? "extro_william.tga" : "extro_katharina.tga", left + 256.0f * s,
+                              top + 256.0f * s, left + 768.0f * s, top + 512.0f * s, 0, 0, 1, 1,
+                              alphaOf("Luka/ExtroImageWnd")});
+           // "Ende" pixel for pixel in the middle: scaled up, the 256 x 256 picture turns blocky.
+@@ -1564,6 +1568,6 @@ int main(int argc, char** argv) {
+ 
+   SDL_DestroyWindow(window);
+   SDL_Quit();
+-  if (!platform::kIndigo) settings.save(settingsFile);
++  settings.save(settingsFile);
+   return 0;
+ }
+diff --git a/src/render/renderer.cpp b/src/render/renderer.cpp
+index cef60c2..ead1e5b 100644
+--- a/src/render/renderer.cpp
++++ b/src/render/renderer.cpp
+@@ -25,6 +25,8 @@
+ #include "shaders/world.frag.hpp"
+ #include "shaders/world.vert.hpp"
+ 
++extern "C" bool port_presented(void (*release)(void*), void* user);
++
+ namespace rl {
+ namespace {
+ 
+@@ -100,7 +102,7 @@ struct Renderer::UiOverlay {
+   VkDescriptorSet fontSet = VK_NULL_HANDLE;
+   VkDescriptorSet whiteSet = VK_NULL_HANDLE;
+   VkDescriptorSet introSet = VK_NULL_HANDLE;
+-  std::string introImage = "intro_william_remaster.tga";
++  std::string introImage = "intro_william.tga";
+   std::array<VkDescriptorSet, 4> promptSets{};
+   std::unordered_map<std::string, VkDescriptorSet> hudSets;
+   std::vector<HudSprite> hudSprites, builtHudSprites;
+@@ -875,7 +877,8 @@ void Renderer::rebuildOverlay(VkExtent2D extent) {
+   }
+   ui_->backgroundIndexCount = static_cast<uint32_t>(indices.size());
+   if (ui_->introOpacity) {
+-    addQuad(0, 0, width, height, 0, 0, 1, 1,
++    // Window Luka/IntroImage of the original: 5 %, 25 %, 90 % x 90 % of the screen.
++    addQuad(width * 0.05f, height * 0.25f, width * 0.95f, height * 1.15f, 0, 0, 1, 1,
+             0x00ffffffu | (uint32_t(ui_->introOpacity) << 24));
+   }
+   ui_->introIndexCount = static_cast<uint32_t>(indices.size()) - ui_->backgroundIndexCount;
+@@ -962,8 +965,8 @@ void Renderer::rebuildOverlay(VkExtent2D extent) {
+   }
+   ui_->promptIndexCount = static_cast<uint32_t>(indices.size()) - ui_->backgroundIndexCount -
+                           ui_->introIndexCount - ui_->glyphIndexCount;
+-  const float hudScale = std::min(width / 1365.0f, height / 768.0f);
+-  const float hudLeft = (width - 1365.0f * hudScale) * 0.5f;
++  const float hudScale = std::min(width / 1024.0f, height / 768.0f);
++  const float hudLeft = (width - 1024.0f * hudScale) * 0.5f;
+   const float hudTop = (height - 768.0f * hudScale) * 0.5f;
+   for (const HudSprite& sprite : ui_->hudSprites) {
+     const uint32_t before = static_cast<uint32_t>(indices.size());
+@@ -1374,6 +1377,7 @@ void Renderer::recordSky(VkCommandBuffer cmd, const RenderEnvironment& env, cons
+ 
+ void Renderer::drawFrame(const RenderView& view, const RenderEnvironment& env,
+                          const std::vector<RenderInstance>& instances) {
++  if (!ctx_.surface()) return;  // the game is being closed
+   VkDevice dev = ctx_.device();
+   if (swapchainDirty_) {
+     int w = 0, h = 0;
+@@ -1711,8 +1715,9 @@ void Renderer::drawFrame(const RenderView& view, const RenderEnvironment& env,
+   pi.pSwapchains = &sc;
+   pi.pImageIndices = &imageIndex;
+   const VkResult present = vkQueuePresentKHR(ctx_.queue(), &pi);
+-  if (present == VK_ERROR_OUT_OF_DATE_KHR || present == VK_SUBOPTIMAL_KHR) swapchainDirty_ = true;
+-  else if (present != VK_SUCCESS) vkFail("vkQueuePresentKHR", present);
++  // Android calls every picture suboptimal that it has to turn itself.
++  if (present == VK_ERROR_OUT_OF_DATE_KHR) swapchainDirty_ = true;
++  else if (present != VK_SUCCESS && present != VK_SUBOPTIMAL_KHR) vkFail("vkQueuePresentKHR", present);
+ 
+   if (screenshot) {
+     RL_VK_CHECK(vkWaitForFences(dev, 1, &fr.inFlight, VK_TRUE, UINT64_MAX));
+@@ -1732,6 +1737,18 @@ void Renderer::drawFrame(const RenderView& view, const RenderEnvironment& env,
+   }
+ 
+   frameIndex_ = (frameIndex_ + 1) % kFramesInFlight;
++  presented();
++}
++
++void Renderer::presented() {
++  auto release = [](void* self) {
++    auto* renderer = static_cast<Renderer*>(self);
++    renderer->swapchain_->release();
++    renderer->ctx_.destroySurface();
++  };
++  if (!port_presented(release, this)) return;
++  ctx_.createSurface(window_);
++  swapchainDirty_ = true;
+ }
+ 
+ }  // namespace rl
+diff --git a/src/render/renderer.hpp b/src/render/renderer.hpp
+index 3e39e6a..01e8b7b 100644
+--- a/src/render/renderer.hpp
++++ b/src/render/renderer.hpp
+@@ -202,6 +202,9 @@ class Renderer {
+   void recordOverlayTop(VkCommandBuffer cmd);
+   void recordItemIcons(VkCommandBuffer cmd, VkExtent2D extent);
+ 
++  // After each picture, and before the screen goes.
++  void presented();
++
+   SDL_Window* window_;
+   VkContext& ctx_;
+   const Vfs& vfs_;
+diff --git a/src/render/swapchain.cpp b/src/render/swapchain.cpp
+index 9ab4adb..33613e4 100644
+--- a/src/render/swapchain.cpp
++++ b/src/render/swapchain.cpp
+@@ -21,6 +21,11 @@ void Swapchain::recreate(VkExtent2D windowExtent, VsyncMode vsync, int msaa) {
+   create(windowExtent, vsync, msaa);
+ }
+ 
++void Swapchain::release() {
++  vkDeviceWaitIdle(ctx_.device());
++  destroy(false);
++}
++
+ void Swapchain::destroy(bool keepSwapchain) {
+   VkDevice dev = ctx_.device();
+   for (auto fb : framebuffers_) vkDestroyFramebuffer(dev, fb, nullptr);
+@@ -91,7 +96,10 @@ void Swapchain::create(VkExtent2D windowExtent, VsyncMode vsync, int msaa) {
+   ci.imageArrayLayers = 1;
+   ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+   ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+-  ci.preTransform = caps.currentTransform;
++  // Android turns the picture itself unless the game says that it did.
++  ci.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
++                        ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
++                        : caps.currentTransform;
+   ci.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
+                           ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+                           : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+diff --git a/src/render/swapchain.hpp b/src/render/swapchain.hpp
+index d0c7e90..5566101 100644
+--- a/src/render/swapchain.hpp
++++ b/src/render/swapchain.hpp
+@@ -18,6 +18,8 @@ class Swapchain {
+   Swapchain& operator=(const Swapchain&) = delete;
+ 
+   // Recreates everything after a resize or a settings change.
++  // Before the surface goes; recreate() starts anew on the next one.
++  void release();
+   void recreate(VkExtent2D windowExtent, VsyncMode vsync, int msaa);
+ 
+   VkSwapchainKHR handle() const { return swapchain_; }
+diff --git a/src/render/vk_context.cpp b/src/render/vk_context.cpp
+index 0a4c251..6f06ebe 100644
+--- a/src/render/vk_context.cpp
++++ b/src/render/vk_context.cpp
+@@ -40,9 +40,7 @@ bool hasLayer(const char* name) {
+ 
+ VkContext::VkContext(SDL_Window* window, bool enableValidation) {
+   createInstance(enableValidation);
+-  if (!SDL_Vulkan_CreateSurface(window, instance_, nullptr, &surface_)) {
+-    log::fatal(std::format("Vulkan Oberfläche konnte nicht erstellt werden: {}", SDL_GetError()));
+-  }
++  createSurface(window);
+   pickPhysicalDevice();
+   createDevice();
+ 
+@@ -50,7 +48,7 @@ VkContext::VkContext(SDL_Window* window, bool enableValidation) {
+   ai.physicalDevice = physical_;
+   ai.device = device_;
+   ai.instance = instance_;
+-  ai.vulkanApiVersion = VK_API_VERSION_1_2;
++  ai.vulkanApiVersion = VK_API_VERSION_1_1;
+   RL_VK_CHECK(vmaCreateAllocator(&ai, &allocator_));
+ 
+   VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+@@ -61,13 +59,24 @@ VkContext::VkContext(SDL_Window* window, bool enableValidation) {
+   RL_VK_CHECK(vkCreateFence(device_, &fi, nullptr, &uploadFence_));
+ }
+ 
++void VkContext::createSurface(SDL_Window* window) {
++  if (!SDL_Vulkan_CreateSurface(window, instance_, nullptr, &surface_)) {
++    log::fatal(std::format("Vulkan Oberfläche konnte nicht erstellt werden: {}", SDL_GetError()));
++  }
++}
++
++void VkContext::destroySurface() {
++  if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
++  surface_ = VK_NULL_HANDLE;
++}
++
+ VkContext::~VkContext() {
+   if (device_) vkDeviceWaitIdle(device_);
+   if (uploadFence_) vkDestroyFence(device_, uploadFence_, nullptr);
+   if (uploadPool_) vkDestroyCommandPool(device_, uploadPool_, nullptr);
+   if (allocator_) vmaDestroyAllocator(allocator_);
+   if (device_) vkDestroyDevice(device_, nullptr);
+-  if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
++  destroySurface();
+   if (messenger_) {
+     auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+         vkGetInstanceProcAddr(instance_, "vkDestroyDebugUtilsMessengerEXT"));
+@@ -92,7 +101,7 @@ void VkContext::createInstance(bool enableValidation) {
+   app.pApplicationName = "ReLuka";
+   app.applicationVersion = VK_MAKE_API_VERSION(0, 0, 1, 0);
+   app.pEngineName = "ReLuka";
+-  app.apiVersion = VK_API_VERSION_1_2;
++  app.apiVersion = VK_API_VERSION_1_1;
+ 
+   VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+   ci.pApplicationInfo = &app;
+@@ -101,7 +110,7 @@ void VkContext::createInstance(bool enableValidation) {
+   ci.enabledLayerCount = static_cast<uint32_t>(layers.size());
+   ci.ppEnabledLayerNames = layers.data();
+   if (vkCreateInstance(&ci, nullptr, &instance_) != VK_SUCCESS) {
+-    log::fatal("Vulkan 1.2 wird von diesem System nicht unterstützt. Bitte den Grafiktreiber aktualisieren.");
++    log::fatal("Vulkan 1.1 wird von diesem System nicht unterstützt. Bitte den Grafiktreiber aktualisieren.");
+   }
+ 
+   if (!layers.empty()) {
+@@ -126,7 +135,7 @@ void VkContext::pickPhysicalDevice() {
+   for (VkPhysicalDevice d : devices) {
+     VkPhysicalDeviceProperties p;
+     vkGetPhysicalDeviceProperties(d, &p);
+-    if (p.apiVersion < VK_API_VERSION_1_2) continue;
++    if (p.apiVersion < VK_API_VERSION_1_1) continue;
+     uint32_t qn = 0;
+     vkGetPhysicalDeviceQueueFamilyProperties(d, &qn, nullptr);
+     std::vector<VkQueueFamilyProperties> qf(qn);
+@@ -148,7 +157,7 @@ void VkContext::pickPhysicalDevice() {
+       break;
+     }
+   }
+-  if (!physical_) log::fatal("Keine Grafikkarte mit Vulkan 1.2 Unterstützung gefunden.");
++  if (!physical_) log::fatal("Keine Grafikkarte mit Vulkan 1.1 Unterstützung gefunden.");
+   deviceName_ = props_.deviceName;
+   log::info("Grafikkarte: {} (Vulkan {}.{})", deviceName_, VK_API_VERSION_MAJOR(props_.apiVersion),
+             VK_API_VERSION_MINOR(props_.apiVersion));
+diff --git a/src/render/vk_context.hpp b/src/render/vk_context.hpp
+index 5f3071a..3d22bbb 100644
+--- a/src/render/vk_context.hpp
++++ b/src/render/vk_context.hpp
+@@ -51,6 +51,9 @@ class VkContext {
+   VkDevice device() const { return device_; }
+   VkSurfaceKHR surface() const { return surface_; }
+   VkQueue queue() const { return queue_; }
++  // The screen can go and come back while the game runs.
++  void createSurface(SDL_Window* window);
++  void destroySurface();
+   uint32_t queueFamily() const { return queueFamily_; }
+   VmaAllocator allocator() const { return allocator_; }
+   const VkPhysicalDeviceProperties& properties() const { return props_; }
