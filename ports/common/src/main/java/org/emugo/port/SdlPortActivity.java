@@ -18,7 +18,9 @@ import android.widget.FrameLayout;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -42,18 +44,32 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
   private final Handler main = new Handler(Looper.getMainLooper());
   private final CountDownLatch over = new CountDownLatch(1);
   private SurfaceView view;
-  private Rumble rumble;
+  private Rumble[] rumbles = {};
   private int width, height;
   private boolean shown, stopping;
   private long started;
   private Consumer<Bitmap> screenshot;
 
   // Input as it is now.
-  private int keys, hat;
-  private boolean l2, r2;
-  private final float[] axes = new float[6];
+  private static final class Pad {
+    int keys, hat;
+    boolean l2, r2;
+    final float[] axes = new float[6];
+    /** The controller, or null while there is none. */
+    String device;
+  }
+
+  private Pad[] pads;
 
   // ---- For the port ----
+  /**
+   * How many people play on this device, each with a controller; 4 at most. With one, every
+   * controller is theirs.
+   */
+  protected int players() {
+    return 1;
+  }
+
   /** Environment variables for the game, as name, value, name, value... Runs in the background. */
   protected abstract String[] environment(File files, File saves) throws Exception;
 
@@ -81,9 +97,16 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
   protected void startGame(FrameLayout parent, File files, File saves) {
     current = this;
     started = System.currentTimeMillis();
-    if (getIntent().getBooleanExtra(EXTRA_RUMBLE, true)) rumble = new Rumble(this, true);
+    pads = new Pad[players()];
+    for (int i = 0; i < pads.length; i++) pads[i] = new Pad();
+    if (getIntent().getBooleanExtra(EXTRA_RUMBLE, true)) {
+      rumbles = new Rumble[pads.length];
+      // Only the first player may hold the device itself.
+      for (int i = 0; i < rumbles.length; i++) rumbles[i] = new Rumble(this, i == 0);
+    }
     view = new SurfaceView(this);
     view.getHolder().addCallback(this);
+    view.setOnTouchListener((v, event) -> onTouch(event));
     parent.addView(view, 0, new FrameLayout.LayoutParams(-1, -1));
     new Thread(() -> {
       try {
@@ -119,20 +142,33 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
   }
 
   @SuppressWarnings("unused")
-  private static void onRumble(int low, int high) {
-    Rumble rumble = current.rumble;
-    if (rumble != null) rumble.set(low, high);
+  private static void onPlayTogether() {
+    current.playTogether();
+  }
+
+  @Override
+  protected void playerChanged(int player) {
+    nativePlayer(player);
+  }
+
+  @SuppressWarnings("unused")
+  private static void onRumble(int pad, int low, int high) {
+    Rumble[] rumbles = current.rumbles;
+    if (pad < rumbles.length) rumbles[pad].set(low, high);
   }
 
   @Override
   protected void setPaused(boolean paused) {
     if (paused) {
-      keys = hat = 0;
-      l2 = r2 = false;
-      java.util.Arrays.fill(axes, 0);
-      sendPad();
+      for (int i = 0; i < pads.length; i++) {
+        Pad pad = pads[i];
+        pad.keys = pad.hat = 0;
+        pad.l2 = pad.r2 = false;
+        java.util.Arrays.fill(pad.axes, 0);
+        if (i == 0 || pad.device != null) sendPad(i);
+      }
     }
-    if (rumble != null) rumble.setPaused(paused);
+    for (Rumble rumble : rumbles) rumble.setPaused(paused);
     nativePause(paused);
     if (!paused && screenshot != null) copyPicture(SCREENSHOT_TRIES);
   }
@@ -140,7 +176,7 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
   @Override
   protected void stopGame() {
     stopping = true;
-    if (rumble != null) rumble.stop();
+    for (Rumble rumble : rumbles) rumble.stop();
     // Before it has drawn anything there is nothing to save, and the process ends anyway.
     if (!shown) return;
     nativeQuit();
@@ -218,20 +254,58 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
   // ---- Input ----
   @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
-    if (rumble != null && KeyEvent.isGamepadButton(event.getKeyCode())) rumble.useDevice(event.getDevice());
+    if (rumbles.length > 0 && KeyEvent.isGamepadButton(event.getKeyCode())) {
+      int pad = padOf(event.getDevice());
+      if (pad >= 0) rumbles[pad].useDevice(event.getDevice());
+    }
     return super.dispatchKeyEvent(event);
+  }
+
+  /**
+   * The player a controller belongs to, or -1 when all have one. The first one used is player 1.
+   * The device's own controls are one controller. One that is gone leaves its place to a new one,
+   * but gets it back if it returns before that.
+   */
+  private int padOf(InputDevice device) {
+    if (pads.length == 1 || device == null || device.isVirtual()) return 0;
+    String id = device.isExternal() ? device.getDescriptor() : "built-in";
+    for (int i = 0; i < pads.length; i++)
+      if (id.equals(pads[i].device)) return i;
+    for (int i = 0; i < pads.length; i++)
+      if (pads[i].device == null) return take(i, id);
+    Set<String> connected = new HashSet<>();
+    connected.add("built-in");
+    for (int other : InputDevice.getDeviceIds()) {
+      InputDevice found = InputDevice.getDevice(other);
+      if (found != null) connected.add(found.getDescriptor());
+    }
+    for (int i = 0; i < pads.length; i++)
+      if (!connected.contains(pads[i].device)) return take(i, id);
+    return -1;
+  }
+
+  private int take(int pad, String device) {
+    pads[pad] = new Pad();
+    pads[pad].device = device;
+    return pad;
   }
 
   @Override
   protected boolean onKey(int key, boolean down) {
-    if (key == KeyEvent.KEYCODE_BUTTON_L2) l2 = down;
-    else if (key == KeyEvent.KEYCODE_BUTTON_R2) r2 = down;
-    else {
-      int bit = bit(key);
-      if (bit == 0) return false;
-      keys = down ? keys | bit : keys & ~bit;
-    }
-    sendPad();
+    return onKey(null, key, down);
+  }
+
+  @Override
+  protected boolean onKey(InputDevice device, int key, boolean down) {
+    int bit = bit(key);
+    if (bit == 0 && key != KeyEvent.KEYCODE_BUTTON_L2 && key != KeyEvent.KEYCODE_BUTTON_R2) return false;
+    int number = padOf(device);
+    if (number < 0) return true;
+    Pad pad = pads[number];
+    if (key == KeyEvent.KEYCODE_BUTTON_L2) pad.l2 = down;
+    else if (key == KeyEvent.KEYCODE_BUTTON_R2) pad.r2 = down;
+    else pad.keys = down ? pad.keys | bit : pad.keys & ~bit;
+    sendPad(number);
     return true;
   }
 
@@ -263,20 +337,38 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
         || event.getActionMasked() != MotionEvent.ACTION_MOVE)
       return false;
     float x = event.getAxisValue(MotionEvent.AXIS_HAT_X), y = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
-    hat = (x < -0.5f ? LEFT : x > 0.5f ? RIGHT : 0) | (y < -0.5f ? UP : y > 0.5f ? DOWN : 0);
+    int number = padOf(event.getDevice());
+    if (number < 0) return true;
+    Pad pad = pads[number];
+    float[] axes = pad.axes;
+    pad.hat = (x < -0.5f ? LEFT : x > 0.5f ? RIGHT : 0) | (y < -0.5f ? UP : y > 0.5f ? DOWN : 0);
     axes[0] = event.getAxisValue(MotionEvent.AXIS_X);
     axes[1] = event.getAxisValue(MotionEvent.AXIS_Y);
     axes[2] = event.getAxisValue(MotionEvent.AXIS_Z);
     axes[3] = event.getAxisValue(MotionEvent.AXIS_RZ);
     axes[4] = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE));
     axes[5] = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS));
-    sendPad();
+    sendPad(number);
     return true;
   }
 
-  private void sendPad() {
-    nativePad(keys | hat, stick(axes[0]), stick(axes[1]), stick(axes[2]), stick(axes[3]),
-        trigger(l2 ? 1 : axes[4]), trigger(r2 ? 1 : axes[5]));
+  /** For games that use a touch screen; the others ignore it. */
+  private boolean onTouch(MotionEvent event) {
+    int action = event.getActionMasked(), lifted = event.getActionIndex();
+    boolean over = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+    for (int i = 0; i < event.getPointerCount(); i++)
+      nativeTouch(event.getPointerId(i),
+          !over && !(action == MotionEvent.ACTION_POINTER_UP && i == lifted),
+          Math.round(event.getX(i) * width / Math.max(1, view.getWidth())),
+          Math.round(event.getY(i) * height / Math.max(1, view.getHeight())));
+    return true;
+  }
+
+  private void sendPad(int number) {
+    Pad pad = pads[number];
+    float[] axes = pad.axes;
+    nativePad(number, pad.keys | pad.hat, stick(axes[0]), stick(axes[1]), stick(axes[2]),
+        stick(axes[3]), trigger(pad.l2 ? 1 : axes[4]), trigger(pad.r2 ? 1 : axes[5]));
   }
 
   private static int stick(float value) {
@@ -294,5 +386,8 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
   private static native void nativeSurface(Surface surface, int width, int height);
   private static native void nativePause(boolean paused);
   private static native void nativeQuit();
-  private static native void nativePad(int buttons, int lx, int ly, int rx, int ry, int lt, int rt);
+  private static native void nativePlayer(int player);
+  private static native void nativeTouch(int finger, boolean down, int x, int y);
+  private static native void nativePad(int pad, int buttons, int lx, int ly, int rx, int ry, int lt,
+      int rt);
 }

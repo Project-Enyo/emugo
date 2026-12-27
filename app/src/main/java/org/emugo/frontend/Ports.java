@@ -49,6 +49,11 @@ final class Ports {
     final int gamesDbId;
     /** Its cover there, for Discord, which loads pictures by link only; or null. */
     final String cover;
+    /**
+     * Where the game listens for another player's packets when it is the host, for Play together;
+     * 0 for a port that is played alone.
+     */
+    int udpPort;
 
     Port(String title, String folder, String activity, String engine, int version, int guide,
         int gamesDbId, String cover, String romSystem, String... markers) {
@@ -63,6 +68,12 @@ final class Ports {
       this.cover = cover == null ? null : COVERS + cover;
       this.romSystem = romSystem;
       this.markers = markers;
+    }
+
+    /** The game can be played with someone else; see ports/README.md. */
+    Port together(int udpPort) {
+      this.udpPort = udpPort;
+      return this;
     }
 
     String apkUrl() {
@@ -82,9 +93,12 @@ final class Ports {
           R.string.port_guide_mario64, 216, "216-1.jpg", "n64", "635A2BFF8B022326", "4EAA3D0E74757C24"),
       new Port("wipEout", "wipeout", "WipeoutActivity", "wipeout-rewrite", 1,
           R.string.port_guide_wipeout, 17233, "17233-1.png", null, "sound/wipeout.vb"),
+      new Port("Stardew Valley", "stardew", "StardewActivity", ".NET, SDL & OpenAL Soft", 1,
+          R.string.port_guide_stardew, 35320, "35320-1.jpg", null, "Stardew Valley.dll")
+          .together(24642),
       // The template for new ports; it needs no files.
       new Port("Demo", "demo", "DemoActivity", "SDL", 1, R.string.port_guide_demo, 0,
-          null, null)};
+          null, null).together(24643)};
   private static final int MAX_DEPTH = 5;
   private static final String RELEASE =
       "https://api.github.com/repos/Project-Enyo/emugo/releases/tags/ports";
@@ -188,6 +202,11 @@ final class Ports {
 
   /** Starts the game, or says what is still missing: first the files, then the add-on. */
   static void launch(Activity activity, Library library, Library.Game game) {
+    launch(activity, library, game, null);
+  }
+
+  /** The same as the guest of a session, which ends if the game cannot start. */
+  static void launch(Activity activity, Library library, Library.Game game, NetSession session) {
     Port port = of(game);
     DiscordPresence.avatarUrl(activity); // refreshes the remembered avatar on the main thread
     new Thread(() -> {
@@ -215,12 +234,19 @@ final class Ports {
       Bitmap avatar = found ? PlayerAvatar.current(activity, library) : null;
       boolean ready = found;
       activity.runOnUiThread(() -> {
-        if (activity.isFinishing() || activity.isDestroyed()) return;
+        boolean gone = activity.isFinishing() || activity.isDestroyed();
+        if (session != null
+            && (gone || !ready || installedVersion(activity, port) < port.version
+                || savesFolder == null)) {
+          session.leave();
+          NetJoin.endWifi();
+        }
+        if (gone) return;
         if (!ready) showGuide(activity, library, port);
         else if (installedVersion(activity, port) < port.version) offerAddOn(activity, port, port.apkUrl());
         else if (savesFolder == null)
           PocketNotice.show(activity, R.string.port_no_save_folder);
-        else start(activity, library, game, port, filesFolder, romFile, savesFolder, shotsFolder, avatar);
+        else start(activity, library, game, port, filesFolder, romFile, savesFolder, shotsFolder, avatar, session);
       });
     }, "EmuGo-port").start();
   }
@@ -307,10 +333,11 @@ final class Ports {
   }
 
   private static void start(Activity activity, Library library, Library.Game game, Port port,
-      Uri files, Uri rom, Uri saves, Uri screenshots, Bitmap avatar) {
+      Uri files, Uri rom, Uri saves, Uri screenshots, Bitmap avatar, NetSession session) {
     if (activity.getPackageManager().checkSignatures(activity.getPackageName(), port.pkg)
         != PackageManager.SIGNATURE_MATCH) {
       PocketNotice.show(activity, R.string.port_wrong_signature);
+      if (session != null) session.leave();
       return;
     }
     // The whole tree is lent, as Android cannot lend one folder below it. Only an app signed like
@@ -339,6 +366,20 @@ final class Ports {
                       .putExtra(PortHostActivity.EXTRA_TITLE, port.title)
                       .addFlags(GameTask.FLAGS);
     GameTask.endRunning(activity);
+    PortLink link = null;
+    if (session != null) {
+      try {
+        link = PortLink.start(activity, session, port.udpPort, null);
+      } catch (IOException e) {
+        session.leave();
+        NetJoin.endWifi();
+        PocketNotice.show(activity, R.string.could_not_connect);
+        return;
+      }
+      intent.putExtra(PortMenuActivity.EXTRA_PLAYER, PortLink.GUEST);
+      host.putExtra(PortHostActivity.EXTRA_GUEST, true);
+      session.send(NetSession.READY, new byte[0]);
+    }
     PortMenuActivity.prepareArtwork(activity, game);
     boolean covers = !LaunchDisplay.chosen(); // not on the second screen
     android.os.Bundle options = LaunchDisplay.prepare(activity, host);
@@ -347,6 +388,7 @@ final class Ports {
     } catch (Exception e) {
       PocketNotice.show(activity,
           activity.getString(R.string.could_not_launch_x_x, port.title, e.getMessage()));
+      if (link != null) link.leave();
       return;
     }
     PlayHistory.openedGame(library, game);

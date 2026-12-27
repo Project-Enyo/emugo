@@ -15,6 +15,11 @@ public class PortHostActivity extends Activity {
   static final String EXTRA_PORT = "port", EXTRA_TITLE = "title";
   /** The newest one of this process; it may be finishing. */
   static PortHostActivity latest;
+  static final String EXTRA_GUEST = "guest";
+  /** The session of this game while it is played together, or null. */
+  PortLink link;
+  /** The player chose Join a friend: Home's join screen follows instead of the library. */
+  boolean joinNext;
 
   @Override
   protected void attachBaseContext(Context base) {
@@ -25,6 +30,7 @@ public class PortHostActivity extends Activity {
   protected void onCreate(Bundle state) {
     super.onCreate(state);
     latest = this;
+    if (getIntent().getBooleanExtra(EXTRA_GUEST, false)) link = PortLink.current;
     org.emugo.shared.Splash.skip(this);
     setTaskDescription(new ActivityManager.TaskDescription(getIntent().getStringExtra(EXTRA_TITLE)));
     if (state != null) return; // the game is already running above
@@ -42,12 +48,18 @@ public class PortHostActivity extends Activity {
     PortMenuActivity.addPlayTime(this, getIntent().getStringExtra(EXTRA_TITLE), data);
     finish();
     overridePendingTransition(0, 0);
-    GameTask.showLibrary(this);
+    if (joinNext)
+      startActivity(new Intent(this, MainActivity.class)
+                        .putExtra(MainActivity.EXTRA_JOIN_GAME, true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+          android.app.ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
+    else GameTask.showLibrary(this);
   }
 
   @Override
   protected void onDestroy() {
     if (latest == this) latest = null;
+    if (isFinishing() && link != null) link.leave();
     super.onDestroy();
   }
 }

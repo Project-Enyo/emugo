@@ -87,10 +87,15 @@ Ports on the Home screen lists games that run natively from your own files. No g
 | --- | --- | --- | --- |
 | Undertale | `ports/undertale` | the Windows or Linux version | [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) |
 | Celeste | `ports/celeste` | the version with `FNA.dll`: Linux, or Windows with the `opengl` beta selected in Steam | .NET, [SDL](https://www.libsdl.org), [FNA3D](https://github.com/FNA-XNA/FNA3D) and [FMOD Engine](https://www.fmod.com) by Firelight Technologies |
+| Stardew Valley | `ports/stardew` | version 1.6, tested with the Linux version | .NET, [SDL](https://www.libsdl.org) and [OpenAL Soft](https://openal-soft.org) |
 | Super Mario 64 | `ports/mario64` or `n64` | your ROM, US or Japanese version, as `.z64`, `.n64`, `.v64` or `.zip` | [Ghostship](https://github.com/HarbourMasters/Ghostship) |
 | wipEout | `ports/wipeout` | the game data for wipeout-rewrite: the folder `wipeout` | [wipeout-rewrite](https://github.com/phoboslab/wipeout-rewrite) |
 
-The first start copies the game files into the add-on. Super Mario 64 is created from your ROM on the device at that point, which takes a moment. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators. How the add-ons are built is described in [ports/README.md](ports/README.md).
+The first start copies the game files into the add-on. Super Mario 64 is created from your ROM on the device at that point, which takes a moment. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators.
+
+Stardew Valley can be played by touch, and by several people: up to four on one screen, for example on a TV, where Start on another controller joins, and with a friend on another device through Play together in the game menu, nearby or with a code. A farm needs a cabin for each guest; Co-op > Host starts one that has them.
+
+How the add-ons are built is described in [ports/README.md](ports/README.md).
 
 ## Your ROMs folder
 

@@ -9,9 +9,11 @@ Each port is an app of its own that EmuGo! installs and starts. That keeps EmuGo
 | `demo` | a spinning cube, the template for new ports that use SDL | MIT |
 | `undertale` | an Android host for [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch), which is included as a submodule | AGPL-3.0, see `undertale/LICENSE` |
 | `celeste` | an Android host that runs the game's own `Celeste.exe` with .NET, on SDL, [FNA3D](https://github.com/FNA-XNA/FNA3D) and [MojoShader](https://github.com/icculus/mojoshader), included as submodules | MIT; it links FMOD Engine, which has its own licence |
+| `stardew` | an Android host that runs the game's own `Stardew Valley.dll` with .NET, on SDL, OpenAL Soft and [LZ4](https://github.com/lz4/lz4), included as submodules | MIT |
 | `mario64` | an Android host for [Ghostship](https://github.com/HarbourMasters/Ghostship), included as a submodule | MIT |
 | `wipeout` | an Android host for [wipeout-rewrite](https://github.com/phoboslab/wipeout-rewrite), included as a submodule | the host is MIT; wipeout-rewrite states no licence, so settle that before you pass on an APK |
-| `sdl` | [SDL](https://github.com/libsdl-org/SDL), a submodule used by Celeste, Super Mario 64 and wipEout | zlib |
+| `sdl` | [SDL](https://github.com/libsdl-org/SDL), a submodule used by all ports but Undertale | zlib |
+| `openal` | [OpenAL Soft](https://github.com/kcat/openal-soft), a submodule used by Stardew Valley as a library of its own | LGPL-2.0-or-later |
 
 EmuGo! and an add-on only talk through intents: EmuGo! starts it above `PortHostActivity`, the add-on opens `PortMenuActivity` for the game menu and gets the choice back as a result. Code from an engine never goes into `shared` or the app.
 
@@ -21,7 +23,7 @@ No port contains game files, and none may ever be added to this repository or to
 
 ```sh
 git submodule update --init --recursive --depth 1
-./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease :ports:mario64:assembleRelease :ports:wipeout:assembleRelease
+./gradlew :ports:undertale:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:mario64:assembleRelease :ports:wipeout:assembleRelease
 ```
 
 Celeste also needs FMOD Engine for Android, which is not part of this repository. Download it from [fmod.com/download](https://www.fmod.com/download) with an account of your own (built with 2.03.16) and unpack it once:
@@ -41,12 +43,20 @@ An add-on only starts when it is signed with the same key as EmuGo! itself.
 
 `common/src/main/cpp` is the native half of `SdlPortActivity`: `video.c` is SDL's screen and controller, `audio.c` its sound, and `host.c` the game's thread and life cycle. `sdl.cmake` builds SDL with them. A port adds a function `port_main()` that starts its game, and an activity that says which files the game needs.
 
+Fingers arrive as SDL's touch events, or in `port_touch()` if the port has one. Several people at one screen: `players()` in the activity says how many controllers the game tells apart; without it every controller is the first one.
+
+`dotnet.c`, `dotnet.cmake`, `dotnet.gradle` and `DotnetPortActivity` add .NET's Mono runtime for games written in C#: Celeste and Stardew Valley.
+
+### Two devices
+
+EmuGo! connects two devices and carries the UDP packets of a game between them. A port takes part with `.together(port)` in the app's `Ports.java` and the `INTERNET` permission in its manifest. `port_player()` tells the game who it is: the host's game listens on 127.0.0.1 at that port, the guest's sends to it there. `port_play_together()` opens the menu for it. `demo` shows it in a few lines: press A.
+
 ## Adding a port
 
 `demo` is a complete port of an ordinary SDL program and needs no game files. To start from it:
 
 1. Copy `demo` to a folder with your port's name, and replace `demo` in `build.gradle`, `AndroidManifest.xml`, `CMakeLists.txt`, the Java package and the library name.
-2. Replace `cube.c` with your engine. Rename its `main()` to `port_main()`, or call it from there. Use `port_sdl(... AUDIO)` for sound through SDL, and drop `port_audio_pause()` from your code then.
+2. Replace `cube.c` with your engine. Rename its `main()` to `port_main()`, or call it from there. Use `port_sdl(... AUDIO)` for sound through SDL, and drop `port_audio_pause()` and `port_audio_end()` from your code then.
 3. In the activity, name a file that marks the game's folder, say which files are needed, and pass the save folder to the engine in `environment()`.
 4. Add the module to `settings.gradle`, the port to `PORTS` in the app's `Ports.java`, its package to `<queries>` in the app's manifest, and a guide that tells players which files go where to both `strings.xml`.
 
@@ -57,6 +67,10 @@ EmuGo! only starts add-ons that are signed with its own key, as it lends them th
 ## How Celeste runs
 
 `celeste/src/main/cpp` starts .NET's Mono runtime inside the app and hands it the player's unchanged `Celeste.exe`. `pinvoke.c` answers the game's native calls: SDL and FNA3D are built in, `fmod.c` translates the FMOD 1.10 calls the game was made for to FMOD 2.03, and `steam.c` stands in for Steam. `ConsoleText` and `ConsoleMenus` change the add-on's copy of the game so that it speaks of a console and its menus have no Exit and no PC display settings. .NET cannot start twice in a process, so the add-on ends its process after each game.
+
+## How Stardew Valley runs
+
+The same way, with the player's unchanged `Stardew Valley.dll`. In `stardew/src/main/cpp`, `native.c` answers its native calls, `gl.c` turns the desktop's OpenGL into OpenGL ES 3, and `menus.c` changes a few menus in memory: no Exit, no window settings, and the on-screen keyboard also for a finger. `touch.c` makes a mouse and a stick of the fingers. `together.c` opens the host's farm and shows its cabins to the guest; the rest is the game's own LAN mode. `splitscreen.c` hands controllers to the game's own split screen.
 
 ## How Super Mario 64 runs
 

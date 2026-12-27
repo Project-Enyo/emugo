@@ -1,22 +1,17 @@
 package org.emugo.port.celeste;
 
-import android.content.res.AssetManager;
 import android.graphics.RectF;
 import android.system.Os;
 import android.util.Log;
 import android.widget.FrameLayout;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.Locale;
-import org.emugo.port.SdlPortActivity;
+import org.emugo.port.DotnetPortActivity;
 
 /** Celeste from the player's own copy, run by .NET with SDL, FNA3D and FMOD built for Android. */
-public final class CelesteActivity extends SdlPortActivity {
+public final class CelesteActivity extends DotnetPortActivity {
   static {
     // FMOD first, by name: that is how it learns about the Java side.
     System.loadLibrary("fmod");
@@ -65,38 +60,6 @@ public final class CelesteActivity extends SdlPortActivity {
     return new String[] {"EMUGO_DOTNET", unpackDotnet().getPath(), "EMUGO_LIBRARIES",
         getApplicationInfo().nativeLibraryDir, "XDG_DATA_HOME", data.getPath(), "LANG", language(),
         "FNA3D_OPENGL_FORCE_ES3", "1"};
-  }
-
-  /** The runtime's assemblies as files, unpacked once per version. */
-  private File unpackDotnet() throws IOException {
-    AssetManager assets = getAssets();
-    String version = assets.list("dotnet")[0];
-    File parent = new File(getFilesDir(), "dotnet"), target = new File(parent, version);
-    if (target.isDirectory()) return target;
-    delete(parent);
-    File part = new File(parent, "part");
-    if (!part.mkdirs()) throw new IOException("Cannot create " + part);
-    for (String name : assets.list("dotnet/" + version))
-      try (InputStream in = assets.open("dotnet/" + version + "/" + name);
-           OutputStream out = new FileOutputStream(new File(part, name))) {
-        in.transferTo(out);
-      }
-    if (!part.renameTo(target)) throw new IOException("Cannot create " + target);
-    return target;
-  }
-
-  private static void delete(File file) {
-    File[] children = file.listFiles();
-    if (children != null)
-      for (File child : children) delete(child);
-    file.delete();
-  }
-
-  /** For the first start; later the game's own setting counts. */
-  private String language() {
-    String chosen = getIntent().getStringExtra(EXTRA_LANGUAGE);
-    return "Deutsch".equals(chosen) ? "de"
-        : "English".equals(chosen) ? "en" : Locale.getDefault().getLanguage();
   }
 
   /** The game writes its crashes to a file and then ends as if nothing had happened. */

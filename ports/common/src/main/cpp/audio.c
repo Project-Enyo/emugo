@@ -13,11 +13,18 @@
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
-static bool paused; /* guarded by lock */
+static bool paused, ending; /* guarded by lock */
 
 void port_audio_pause(bool value) {
     pthread_mutex_lock(&lock);
     paused = value;
+    pthread_cond_broadcast(&changed);
+    pthread_mutex_unlock(&lock);
+}
+
+void port_audio_end(void) {
+    pthread_mutex_lock(&lock);
+    ending = true;
     pthread_cond_broadcast(&changed);
     pthread_mutex_unlock(&lock);
 }
@@ -31,6 +38,7 @@ struct SDL_PrivateAudioData {
     AAudioStream *stream;
     Uint8 *buffer;
     int frame_size;
+    bool silent; /* for good */
 };
 
 /* Asks for exactly what SDL agreed on with the game; Android converts where needed. */
@@ -90,16 +98,22 @@ static Uint8 *device_buffer(_THIS) { return this->hidden->buffer; }
 /* Before the game is asked for the next piece. */
 static void wait_device(_THIS) {
     pthread_mutex_lock(&lock);
-    if (paused) {
+    if ((paused || ending) && !this->hidden->silent) {
         if (this->hidden->stream) AAudioStream_requestPause(this->hidden->stream);
-        while (paused) pthread_cond_wait(&changed, &lock);
-        if (this->hidden->stream) AAudioStream_requestStart(this->hidden->stream);
+        while (paused && !ending) pthread_cond_wait(&changed, &lock);
+        /* What is left in the stream stays there when the game ends. */
+        if (ending) this->hidden->silent = true;
+        else if (this->hidden->stream) AAudioStream_requestStart(this->hidden->stream);
     }
     pthread_mutex_unlock(&lock);
 }
 
 static void play_device(_THIS) {
     int frames = this->spec.samples, done = 0;
+    if (this->hidden->silent) {
+        SDL_Delay(frames * 1000 / this->spec.freq); /* the game may still wait for its sound */
+        return;
+    }
     while (done < frames && !SDL_AtomicGet(&this->shutdown)) {
         /* The stream ends when headphones come or go: open it anew on the output there is now. */
         aaudio_result_t n = !this->hidden->stream ? AAUDIO_ERROR_DISCONNECTED

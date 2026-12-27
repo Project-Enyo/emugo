@@ -19,6 +19,8 @@ public class PortMenuActivity extends Activity {
   static final String EXTRA_TITLE = "org.emugo.port.TITLE";
   static final String EXTRA_PLAYED = "org.emugo.port.PLAYED";
   static final String EXTRA_ACTION = "org.emugo.port.ACTION";
+  static final String EXTRA_PLAYER = "org.emugo.port.PLAYER";
+  static final String EXTRA_PLAY_TOGETHER = "org.emugo.port.PLAY_TOGETHER";
   private static final String RESUME = "resume", SCREENSHOT = "screenshot", QUIT = "quit";
 
   // Looked up when the game starts, so the menu has its logo on the first frame.
@@ -32,6 +34,7 @@ public class PortMenuActivity extends Activity {
   private PocketDialog.Builder menu;
   private Dialog dialog;
   private Runnable back;
+  private PortHosting hosting;
 
   static void prepareArtwork(Context context, Library.Game game) {
     if (artworkGame != null && artworkGame.saveStem.equals(game.saveStem)) return;
@@ -97,7 +100,12 @@ public class PortMenuActivity extends Activity {
                .nearTop()
                .keepOpenOnItemClick()
                .setOnCancelListener(d -> done(RESUME));
-    showMenu();
+    Ports.Port port = Ports.of(game);
+    if (port.udpPort != 0) hosting = new PortHosting(this, library, port, menu, hostingScreen);
+    if (hosting != null && PortLink.current == null
+        && getIntent().getBooleanExtra(EXTRA_PLAY_TOGETHER, false))
+      hosting.show();
+    else showMenu();
     menu.setOnBack(() -> back.run());
     dialog = menu.show();
   }
@@ -105,8 +113,40 @@ public class PortMenuActivity extends Activity {
   @Override
   protected void onDestroy() {
     if (shown == this) shown = null;
+    if (hosting != null) hosting.close();
     if (dialog != null) dialog.dismiss();
     super.onDestroy();
+  }
+
+  private final PortHosting.Screen hostingScreen = new PortHosting.Screen() {
+    @Override
+    public void onBack(Runnable action) {
+      back = action;
+    }
+
+    @Override
+    public void showMenu() {
+      PortMenuActivity.this.showMenu();
+    }
+
+    @Override
+    public void resume() {
+      done(RESUME);
+    }
+
+    @Override
+    public void joinFriend() {
+      if (PortHostActivity.latest != null) PortHostActivity.latest.joinNext = true;
+      done(QUIT);
+    }
+  };
+
+  @Override
+  public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+    super.onRequestPermissionsResult(code, permissions, results);
+    if (code == PortHosting.PERMISSION_REQUEST && hosting != null)
+      hosting.permissionAnswered(
+          results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
   }
 
   private void showMenu() {
@@ -114,6 +154,9 @@ public class PortMenuActivity extends Activity {
     List<Integer> items = new ArrayList<>();
     items.add(R.string.resume_game);
     items.add(R.string.take_screenshot);
+    PortLink link = PortLink.current;
+    if (link != null) items.add(R.string.leave_session);
+    else if (hosting != null) items.add(R.string.play_together);
     if (SecondScreenApps.available(this)) items.add(R.string.second_screen_apps);
     items.add(R.string.borders);
     items.add(R.string.return_to_library);
@@ -124,6 +167,11 @@ public class PortMenuActivity extends Activity {
       if (item == R.string.take_screenshot) {
         Sounds.play(Sounds.Sound.SHUTTER);
         done(SCREENSHOT);
+      } else if (item == R.string.play_together) {
+        hosting.show();
+      } else if (item == R.string.leave_session) {
+        link.leave();
+        showMenu();
       } else if (item == R.string.second_screen_apps) {
         back = this::showMenu;
         SecondScreenApps.show(this, menu, () -> done(RESUME));
@@ -163,7 +211,8 @@ public class PortMenuActivity extends Activity {
 
   private void done(String action) {
     if (isFinishing()) return;
-    Intent result = new Intent().putExtra(EXTRA_ACTION, action);
+    Intent result = new Intent().putExtra(EXTRA_ACTION, action)
+                        .putExtra(EXTRA_PLAYER, PortLink.player());
     Ports.addLook(this, library, result);
     // An icon that came too late for the start is in place by now.
     result.putExtra("org.emugo.port.AVATAR", PlayerAvatar.stored(this, library));

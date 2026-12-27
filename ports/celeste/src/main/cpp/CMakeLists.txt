@@ -7,6 +7,7 @@ set(MOJO ${PORT}/mojoshader)
 # FMOD_DIR: the api folder of FMOD Engine. DOTNET_DIR: the unpacked .NET runtime pack.
 
 include(${PORT}/../common/src/main/cpp/sdl.cmake)
+include(${PORT}/../common/src/main/cpp/dotnet.cmake)
 port_sdl(celeste_sdl) # without sound: that is FMOD's
 
 # FNA3D with OpenGL ES only
@@ -45,10 +46,8 @@ if(ANDROID)
     endforeach()
     set_target_properties(fmod PROPERTIES IMPORTED_LOCATION ${FMOD_DIR}/core/lib/${ANDROID_ABI}/libfmod.so)
     set_target_properties(fmodstudio PROPERTIES IMPORTED_LOCATION ${FMOD_DIR}/studio/lib/${ANDROID_ABI}/libfmodstudio.so)
-    add_library(mono SHARED IMPORTED)
-    set_target_properties(mono PROPERTIES IMPORTED_LOCATION ${DOTNET_DIR}/native/libmonosgen-2.0.so)
-    target_include_directories(emugo_celeste PRIVATE ${DOTNET_DIR}/native/include/mono-2.0)
-    target_link_libraries(emugo_celeste PRIVATE fmodstudio fmod mono android log dl m)
+    port_dotnet(emugo_celeste)
+    target_link_libraries(emugo_celeste PRIVATE fmodstudio fmod android log)
 else()
     target_link_libraries(emugo_celeste PRIVATE ${FMOD_LIBS} dl m pthread)
 endif()

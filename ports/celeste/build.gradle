@@ -1,16 +1,11 @@
-import java.security.MessageDigest
-
 plugins { id 'com.android.application' }
 
 // FMOD Engine for Android, from fmod.com/download with an account of your own. It is linked at
 // build time and never part of this repository; see ports/README.md.
 def fmod = rootProject.file('.local-sdk/fmod/api')
 
-// .NET's Mono runtime (MIT), which runs the game's own Celeste.exe.
-def dotnetVersion = '10.0.14'
-def dotnetSha256 = '4c33596a1d084cae705933632528834cbcd07526a54ae30d5bf96f556c945204'
-def dotnet = layout.buildDirectory.dir('dotnet').get().asFile
-def generated = layout.buildDirectory.dir('generated/dotnet').get().asFile
+// .NET's Mono runtime, which runs the game's own Celeste.exe.
+apply from: '../common/dotnet.gradle'
 
 android {
     namespace 'org.emugo.port.celeste'
@@ -25,7 +20,7 @@ android {
         versionName '1.0'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
-            cmake { arguments "-DFMOD_DIR=$fmod", "-DDOTNET_DIR=$dotnet/runtimes/android-arm64" }
+            cmake { arguments "-DFMOD_DIR=$fmod", "-DDOTNET_DIR=$dotnetDir" }
         }
     }
     compileOptions {
@@ -46,12 +41,6 @@ android {
             if (System.getenv('SIGNING_KEYSTORE')) signingConfig signingConfigs.release
         }
     }
-    // .NET looks for its native libraries in a real folder.
-    packaging { jniLibs { useLegacyPackaging = true } }
-    sourceSets.main {
-        assets.srcDir "$generated/assets"
-        jniLibs.srcDir "$generated/jniLibs"
-    }
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
 }
 
@@ -60,50 +49,8 @@ dependencies {
     implementation files("$fmod/core/lib/fmod.jar")
 }
 
-def downloadDotnet = tasks.register('downloadDotnet') {
-    def pkg = 'microsoft.netcore.app.runtime.mono.android-arm64'
-    def target = layout.buildDirectory.file("dotnet-${dotnetVersion}.nupkg").get().asFile
-    outputs.file target
-    outputs.upToDateWhen { target.isFile() }
-    doLast {
-        new URL("https://api.nuget.org/v3-flatcontainer/$pkg/$dotnetVersion/${pkg}.${dotnetVersion}.nupkg")
-                .withInputStream { input -> target.withOutputStream { it << input } }
-        def sum = MessageDigest.getInstance('SHA-256').digest(target.bytes).encodeHex().toString()
-        if (sum != dotnetSha256) {
-            target.delete()
-            throw new GradleException("The .NET runtime has the wrong checksum: $sum")
-        }
-    }
-}
-
-def unpackDotnet = tasks.register('unpackDotnet', Sync) {
-    from(zipTree(downloadDotnet.map { it.outputs.files.singleFile })) {
-        include 'runtimes/**', 'LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT'
-        exclude '**/*.a'
-    }
-    into dotnet
-}
-
-// What goes into the APK: the managed runtime as assets, its native half as libraries, and the
-// licences of everything that is linked. Mono itself comes along through CMake.
-def packDotnet = tasks.register('packDotnet', Sync) {
-    dependsOn unpackDotnet
-    into generated
-    into('jniLibs/arm64-v8a') {
-        from "$dotnet/runtimes/android-arm64/native"
-        include 'libSystem.Native.so', 'libSystem.Globalization.Native.so',
-                'libSystem.IO.Compression.Native.so', 'libmono-component-marshal-ilgen.so'
-    }
-    into("assets/dotnet/$dotnetVersion") {
-        from "$dotnet/runtimes/android-arm64/lib/net10.0"
-        from "$dotnet/runtimes/android-arm64/native"
-        include '*.dll'
-    }
+tasks.named('packDotnet') {
     into('assets/notices') {
-        from(dotnet) {
-            include 'LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT'
-            rename { "dotnet-$it" }
-        }
         from('../sdl/LICENSE.txt') { rename { 'SDL-LICENSE.txt' } }
         from('fna3d/LICENSE') { rename { 'FNA3D-LICENSE.txt' } }
         from('mojoshader/LICENSE.txt') { rename { 'MojoShader-LICENSE.txt' } }
@@ -113,8 +60,4 @@ def packDotnet = tasks.register('packDotnet', Sync) {
         if (!fmod.isDirectory())
             throw new GradleException("FMOD Engine for Android is missing in $fmod; see ports/README.md")
     }
-}
-
-tasks.configureEach {
-    if (name == 'preBuild' || name.startsWith('configureCMake')) dependsOn packDotnet
 }

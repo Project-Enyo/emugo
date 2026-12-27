@@ -231,6 +231,10 @@ final class NetJoin {
             fail(R.string.could_not_connect);
             return;
           }
+          if (Library.PORTS.folder.equals(game.system)) {
+            launchPort();
+            break;
+          }
           status(R.string.getting_ready, game.title);
           new Thread(() -> {
             java.io.File core = game.guestCore(activity);
@@ -523,6 +527,21 @@ final class NetJoin {
   private void finishTransfer() {
     if (transferWork != null) transferWork.close();
     transferWork = null;
+  }
+
+  /** A port runs from this player's own files; EmuGo! only connects the two games. */
+  private void launchPort() {
+    Library.Game port = null;
+    for (Library.Game known : Ports.games())
+      if (known.title.equals(game.title) && Ports.of(known).udpPort != 0) port = known;
+    if (port == null) {
+      fail(R.string.different_version);
+      return;
+    }
+    launched = true;
+    open = false;
+    screen.closed();
+    Ports.launch(activity, library, port, session);
   }
 
   private void launch(String uri) {

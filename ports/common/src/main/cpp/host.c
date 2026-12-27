@@ -4,6 +4,7 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,7 +18,8 @@
 
 static JavaVM *vm;
 static jclass activity;
-static jmethodID on_ended, on_rumble;
+static jmethodID on_ended, on_rumble, on_play_together;
+static atomic_int player;
 
 /* ---- Output of the game: to the system log and to a file for bug reports ---- */
 
@@ -70,10 +72,18 @@ static void *run(void *arg) {
 
 JavaVM *port_vm(void) { return vm; }
 
-void port_rumble(uint16_t low, uint16_t high) {
+void port_rumble(int pad, uint16_t low, uint16_t high) {
     JNIEnv *env;
     if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return;
-    (*env)->CallStaticVoidMethod(env, activity, on_rumble, (jint)low, (jint)high);
+    (*env)->CallStaticVoidMethod(env, activity, on_rumble, (jint)pad, (jint)low, (jint)high);
+}
+
+int port_player(void) { return player; }
+
+void port_play_together(void) {
+    JNIEnv *env;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return;
+    (*env)->CallStaticVoidMethod(env, activity, on_play_together);
 }
 
 /* ---- Called by SdlPortActivity ---- */
@@ -91,7 +101,8 @@ JNIEXPORT void JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jstring folder,
     (*env)->GetJavaVM(env, &vm);
     activity = (*env)->NewGlobalRef(env, cls);
     on_ended = (*env)->GetStaticMethodID(env, cls, "onEnded", "(I)V");
-    on_rumble = (*env)->GetStaticMethodID(env, cls, "onRumble", "(II)V");
+    on_rumble = (*env)->GetStaticMethodID(env, cls, "onRumble", "(III)V");
+    on_play_together = (*env)->GetStaticMethodID(env, cls, "onPlayTogether", "()V");
     char *path = copy(env, log);
     redirect_output(path);
     free(path);
@@ -130,8 +141,18 @@ JNIEXPORT void JNICALL JNI(nativeQuit)(JNIEnv *env, jclass cls) {
     port_quit();
 }
 
-JNIEXPORT void JNICALL JNI(nativePad)(JNIEnv *env, jclass cls, jint buttons, jint lx, jint ly, jint rx, jint ry,
-                                      jint lt, jint rt) {
+JNIEXPORT void JNICALL JNI(nativePad)(JNIEnv *env, jclass cls, jint pad, jint buttons, jint lx, jint ly, jint rx,
+                                      jint ry, jint lt, jint rt) {
     (void)env, (void)cls;
-    port_pad((uint32_t)buttons, (int16_t[]){lx, ly, rx, ry, lt, rt});
+    port_pad_of(pad, (uint32_t)buttons, (int16_t[]){lx, ly, rx, ry, lt, rt});
+}
+
+JNIEXPORT void JNICALL JNI(nativeTouch)(JNIEnv *env, jclass cls, jint finger, jboolean down, jint x, jint y) {
+    (void)env, (void)cls;
+    port_finger(finger, down, x, y);
+}
+
+JNIEXPORT void JNICALL JNI(nativePlayer)(JNIEnv *env, jclass cls, jint value) {
+    (void)env, (void)cls;
+    player = value;
 }

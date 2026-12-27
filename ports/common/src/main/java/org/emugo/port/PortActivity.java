@@ -16,6 +16,7 @@ import android.os.SystemClock;
 import android.text.format.Formatter;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -30,7 +31,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -81,6 +84,11 @@ public abstract class PortActivity extends Activity {
   /** From the menu: "resume", "screenshot" or "quit". */
   public static final String EXTRA_ACTION = "org.emugo.port.ACTION";
 
+  /** While playing together: 1 for the host, 2 for the guest; otherwise 0. */
+  public static final String EXTRA_PLAYER = "org.emugo.port.PLAYER";
+  /** To EmuGo!: the menu opens at Play together. */
+  public static final String EXTRA_PLAY_TOGETHER = "org.emugo.port.PLAY_TOGETHER";
+
   private static final String TAG = "EmuGo-port", EMUGO = "org.emugo.frontend";
   private static final int MENU = 1;
   // One queue for the whole process: a new game waits until the last one's saves are written.
@@ -97,7 +105,9 @@ public abstract class PortActivity extends Activity {
   private int foreground = Color.WHITE, background = Color.BLACK;
   private boolean borders, swapButtons, resumed, running, closing, menuOpen, leftScreen;
   private int[] menuKeys = {KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START};
-  private boolean firstHeld, secondHeld, menuCombo;
+  /** The devices that hold these keys. */
+  private final Set<Integer> firstHeld = new HashSet<>(), secondHeld = new HashSet<>();
+  private boolean menuCombo;
   private long playingSince, played;
   private Context texts;
   private SaveSync saves;
@@ -118,6 +128,11 @@ public abstract class PortActivity extends Activity {
   protected abstract void stopGame();
   /** A button or key while the game has the input; the player's swap is already applied. */
   protected abstract boolean onKey(int key, boolean down);
+
+  /** The same for games that tell controllers apart. device may be null. */
+  protected boolean onKey(InputDevice device, int key, boolean down) {
+    return onKey(key, down);
+  }
   /** Hands over the next picture the game draws, without borders; on any thread. */
   protected abstract void takeScreenshot(Consumer<Bitmap> done);
   /** Stick and D-pad movement while the game has the input. */
@@ -144,6 +159,17 @@ public abstract class PortActivity extends Activity {
   /** What the engine wrote down about a crash since that time, or null. */
   protected String crashReport(long since) {
     return null;
+  }
+
+  /**
+   * Who the player is while playing together (see EXTRA_PLAYER): called before the game starts and
+   * after each visit to EmuGo!'s menu.
+   */
+  protected void playerChanged(int player) {}
+
+  /** Opens EmuGo!'s menu at Play together, on any thread. */
+  protected final void playTogether() {
+    runOnUiThread(() -> openMenu(true));
   }
 
   /** The game ended by itself, on any thread. */
@@ -221,6 +247,7 @@ public abstract class PortActivity extends Activity {
           if (isFinishing() || isDestroyed()) return;
           status.setVisibility(View.GONE);
           running = processUsed = true;
+          playerChanged(getIntent().getIntExtra(EXTRA_PLAYER, 0));
           startGame(root, gameFolder, saveFolder);
           if (resumed) resumeGame();
           else setPaused(true);
@@ -253,7 +280,9 @@ public abstract class PortActivity extends Activity {
   protected void onPause() {
     super.onPause();
     resumed = false;
-    firstHeld = secondHeld = menuCombo = false;
+    firstHeld.clear();
+    secondHeld.clear();
+    menuCombo = false;
     if (running) {
       if (!menuOpen) leftScreen = true;
       countPlayed();
@@ -334,27 +363,26 @@ public abstract class PortActivity extends Activity {
     }
     if (event.getRepeatCount() > 0) return true;
     if (key == menuKeys[0] || key == menuKeys[1]) {
-      menuKey(key, down);
+      menuKey(event.getDevice(), event.getDeviceId(), key, down);
       return true;
     }
-    return onKey(key, down) || super.dispatchKeyEvent(event);
+    return onKey(event.getDevice(), key, down) || super.dispatchKeyEvent(event);
   }
 
   /** Together they open the menu; one alone reaches the game when it is let go. */
-  private void menuKey(int key, boolean down) {
-    boolean held = key == menuKeys[0] ? firstHeld : secondHeld;
-    if (key == menuKeys[0]) firstHeld = down;
-    else secondHeld = down;
-    if (firstHeld && secondHeld && !menuCombo) {
+  private void menuKey(InputDevice device, int id, int key, boolean down) {
+    Set<Integer> holding = key == menuKeys[0] ? firstHeld : secondHeld;
+    boolean held = down ? !holding.add(id) : holding.remove(id);
+    if (!firstHeld.isEmpty() && !secondHeld.isEmpty() && !menuCombo) {
       menuCombo = true;
       openMenu();
     } else if (!down) {
       // Not after the menu took the press.
-      if (held && !menuCombo && onKey(key, true))
+      if (held && !menuCombo && onKey(device, key, true))
         root.postDelayed(() -> {
-          if (running) onKey(key, false);
+          if (running) onKey(device, key, false);
         }, 80);
-      if (!firstHeld && !secondHeld) menuCombo = false;
+      if (firstHeld.isEmpty() && secondHeld.isEmpty()) menuCombo = false;
     }
   }
 
@@ -377,6 +405,10 @@ public abstract class PortActivity extends Activity {
   // ---- Game menu ----
   /** EmuGo!'s own menu, which runs over there; the player's choice comes back as a result. */
   private void openMenu() {
+    openMenu(false);
+  }
+
+  private void openMenu(boolean playTogether) {
     if (!running || menuOpen) return;
     menuOpen = true;
     setPaused(true);
@@ -384,6 +416,7 @@ public abstract class PortActivity extends Activity {
       startActivityForResult(new Intent()
                                  .setClassName(EMUGO, EMUGO + ".PortMenuActivity")
                                  .putExtra(EXTRA_TITLE, getIntent().getStringExtra(EXTRA_TITLE))
+                                 .putExtra(EXTRA_PLAY_TOGETHER, playTogether)
                                  .putExtra(EXTRA_PLAYED, takePlayed()),
           MENU, ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
     } catch (RuntimeException e) {
@@ -401,6 +434,7 @@ public abstract class PortActivity extends Activity {
     leftScreen = false;
     if (data == null) return;
     applyLook(data);
+    if (running) playerChanged(data.getIntExtra(EXTRA_PLAYER, 0));
     String action = data.getStringExtra(EXTRA_ACTION);
     if ("quit".equals(action)) close();
     else if ("screenshot".equals(action) && running) takeScreenshot(this::saveScreenshot);

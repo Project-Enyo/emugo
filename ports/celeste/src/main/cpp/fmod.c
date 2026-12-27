@@ -3,6 +3,7 @@
  * are. pinvoke.c looks for a "port_" version of a call first. */
 #include <stddef.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "fmod_studio.h"
 #include "port.h"
@@ -60,9 +61,39 @@ FMOD_RESULT port_FMOD_Studio_EventDescription_HasCue(FMOD_STUDIO_EVENTDESCRIPTIO
 /* The Linux game sends its sound through SDL; here FMOD talks to Android itself. */
 void port_FMOD_SDL_Register(FMOD_SYSTEM *system) { (void)system; }
 
-void port_audio_pause(bool paused) {
+static FMOD_SYSTEM *core_system(void) {
     FMOD_SYSTEM *core;
-    if (!studio || FMOD_Studio_System_GetCoreSystem(studio, &core) != FMOD_OK) return;
-    if (paused) FMOD_System_MixerSuspend(core);
-    else FMOD_System_MixerResume(core);
+    return studio && FMOD_Studio_System_GetCoreSystem(studio, &core) == FMOD_OK ? core : NULL;
+}
+
+static void mute(FMOD_SYSTEM *core, bool value) {
+    FMOD_CHANNELGROUP *all;
+    if (FMOD_System_GetMasterChannelGroup(core, &all) == FMOD_OK) FMOD_ChannelGroup_SetMute(all, value);
+}
+
+/* FMOD plays what it has already mixed when it goes on. Only silence is left by then, as the game
+ * may be closed instead, for which FMOD must run. */
+void port_audio_pause(bool paused) {
+    FMOD_SYSTEM *core = core_system();
+    if (!core) return;
+    if (paused) {
+        unsigned int length = 1024;
+        int buffers = 4, rate = 48000;
+        mute(core, true);
+        FMOD_System_GetDSPBufferSize(core, &length, &buffers);
+        FMOD_System_GetSoftwareFormat(core, &rate, NULL, NULL);
+        unsigned int ms = length * (buffers + 1) * 1000 / (rate > 0 ? rate : 48000);
+        usleep((ms < 120 ? ms : 120) * 1000);
+        FMOD_System_MixerSuspend(core);
+    } else {
+        FMOD_System_MixerResume(core);
+        mute(core, false);
+    }
+}
+
+void port_audio_end(void) {
+    FMOD_SYSTEM *core = core_system();
+    if (!core) return;
+    mute(core, true);
+    FMOD_System_MixerResume(core);
 }

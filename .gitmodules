@@ -22,3 +22,10 @@
 	url = https://github.com/HarbourMasters/Ghostship.git
 	shallow = true
 	ignore = dirty
+[submodule "ports/openal"]
+	path = ports/openal
+	url = https://github.com/kcat/openal-soft.git
+	branch = master
+[submodule "ports/stardew/lz4"]
+	path = ports/stardew/lz4
+	url = https://github.com/lz4/lz4.git

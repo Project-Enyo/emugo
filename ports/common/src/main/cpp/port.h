@@ -11,6 +11,10 @@ extern "C" {
 #define PAD_AXES 6
 /* SDL's controller order: left x/y, right x/y, both triggers; buttons as SDL_CONTROLLER_BUTTON_*. */
 void port_pad(uint32_t buttons, const int16_t axes[PAD_AXES]);
+/* The same for one of several controllers; port_pad() is the first one, which always exists. The
+ * others appear in the game with their first input. */
+#define PADS 4
+void port_pad_of(int pad, uint32_t buttons, const int16_t axes[PAD_AXES]);
 /* Whether the game shows PlayStation button prompts instead of A, B, X, Y. */
 void port_playstation_prompts(bool value);
 /* The screen to draw on (an ANativeWindow, one reference is handed over) or NULL. Returns once the
@@ -22,16 +26,46 @@ void port_pause(bool paused);
 void port_quit(void);
 /* The game is over: nobody has to wait for it any more. */
 void port_ended(void);
+/* A finger on the picture moved, or is gone. The game sees SDL's touch events, and SDL's mouse
+ * follows the first finger; a port with port_touch() gets the fingers itself instead. */
+void port_finger(int finger, bool down, int x, int y);
 
 /* host.c; called by video.c on the game's thread. */
-void port_rumble(uint16_t low, uint16_t high);
+void port_rumble(int pad, uint16_t low, uint16_t high);
+
+/* ---- Playing together ----
+ * EmuGo! connects two devices, nearby or with a code, and carries UDP packets between the two games
+ * through this device's own address. The host's game listens on 127.0.0.1 at the port that is set for
+ * the game in EmuGo!'s Ports.java; the guest's game sends to 127.0.0.1 at the same port. */
+enum { PORT_ALONE, PORT_HOST, PORT_GUEST };
+/* Who this player is right now. The other side leaving shows only in the packets that stop. */
+int port_player(void);
+/* Opens EmuGo!'s menu to play together, as the player could themselves. */
+void port_play_together(void);
+
+/* video.c; for port_frame(). buttons: SDL_BUTTON_LMASK and so on. */
+void port_mouse(int x, int y, uint32_t buttons);
+void port_key(int scancode, bool down);
+/* Moves the left stick while the player does not. */
+void port_stick(int16_t x, int16_t y);
 
 /* ---- Provided by each port ---- */
 
 /* Runs the game on its own thread, in the folder of its files, and returns its exit code. */
 int port_main(void);
+/* Optional, on the game's thread before it reads its events. A port that has it also gets the
+ * window's focus, and can use the functions below there. */
+void port_frame(void) __attribute__((weak));
+/* Optional, on the game's thread: may change what the controllers do before the game sees it. */
+void port_pads(uint32_t buttons[PADS], int16_t axes[PADS][PAD_AXES]) __attribute__((weak));
+/* Optional, instead of SDL's touch events. On the app's thread. */
+void port_touch(int finger, bool down, int x, int y) __attribute__((weak));
+
 /* The game stands still, or goes on. audio.c has it for games that use SDL's sound. */
 void port_audio_pause(bool paused);
+/* The game is being closed, often while it stands still: nothing may be heard any more, but the
+ * sound must not keep the game from ending. Then no port_audio_pause(false) follows. */
+void port_audio_end(void);
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,69 @@
+import java.security.MessageDigest
+
+// .NET's Mono runtime (MIT) for ports whose game is a .NET program. Apply it before the android
+// block; the native half is in src/main/cpp/dotnet.cmake and wants DOTNET_DIR.
+def dotnetVersion = '10.0.14'
+def dotnetSha256 = '4c33596a1d084cae705933632528834cbcd07526a54ae30d5bf96f556c945204'
+def dotnet = layout.buildDirectory.dir('dotnet').get().asFile
+def generated = layout.buildDirectory.dir('generated/dotnet').get().asFile
+ext.dotnetDir = "$dotnet/runtimes/android-arm64"
+
+android {
+    // .NET looks for its native libraries in a real folder.
+    packaging { jniLibs { useLegacyPackaging = true } }
+    sourceSets.main {
+        assets.srcDir "$generated/assets"
+        jniLibs.srcDir "$generated/jniLibs"
+    }
+}
+
+def downloadDotnet = tasks.register('downloadDotnet') {
+    def pkg = 'microsoft.netcore.app.runtime.mono.android-arm64'
+    def target = layout.buildDirectory.file("dotnet-${dotnetVersion}.nupkg").get().asFile
+    outputs.file target
+    outputs.upToDateWhen { target.isFile() }
+    doLast {
+        new URL("https://api.nuget.org/v3-flatcontainer/$pkg/$dotnetVersion/${pkg}.${dotnetVersion}.nupkg")
+                .withInputStream { input -> target.withOutputStream { it << input } }
+        def sum = MessageDigest.getInstance('SHA-256').digest(target.bytes).encodeHex().toString()
+        if (sum != dotnetSha256) {
+            target.delete()
+            throw new GradleException("The .NET runtime has the wrong checksum: $sum")
+        }
+    }
+}
+
+def unpackDotnet = tasks.register('unpackDotnet', Sync) {
+    from(zipTree(downloadDotnet.map { it.outputs.files.singleFile })) {
+        include 'runtimes/**', 'LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT'
+        exclude '**/*.a'
+    }
+    into dotnet
+}
+
+// What goes into the APK: the managed runtime as assets, its native half as libraries, and the
+// licences; the port adds those of its own libraries. Mono itself comes along through CMake.
+def packDotnet = tasks.register('packDotnet', Sync) {
+    dependsOn unpackDotnet
+    into generated
+    into('jniLibs/arm64-v8a') {
+        from "$dotnet/runtimes/android-arm64/native"
+        include 'libSystem.Native.so', 'libSystem.Globalization.Native.so',
+                'libSystem.IO.Compression.Native.so', 'libmono-component-marshal-ilgen.so'
+    }
+    into("assets/dotnet/$dotnetVersion") {
+        from "$dotnet/runtimes/android-arm64/lib/net10.0"
+        from "$dotnet/runtimes/android-arm64/native"
+        include '*.dll'
+    }
+    into('assets/notices') {
+        from(dotnet) {
+            include 'LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT'
+            rename { "dotnet-$it" }
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == 'preBuild' || name.startsWith('configureCMake')) dependsOn packDotnet
+}

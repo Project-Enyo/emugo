@@ -577,6 +577,11 @@ final class NetSession {
     return fixedDelay;
   }
 
+  /** Messages that are still to be sent. */
+  int waiting() {
+    return outbox.size();
+  }
+
   boolean closed() {
     return closed;
   }

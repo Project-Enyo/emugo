@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.22)
+project(EmuGoStardew C)
+
+set(PORT ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
+include(${PORT}/../common/src/main/cpp/sdl.cmake)
+include(${PORT}/../common/src/main/cpp/dotnet.cmake)
+port_sdl(stardew_sdl) # without sound: that is OpenAL's
+
+set(PORT_SOURCES native.c gl.c menus.c touch.c together.c splitscreen.c main.c ${PORT}/lz4/lib/lz4.c)
+if(ANDROID)
+    list(APPEND PORT_SOURCES ${PORT_COMMON}/host.c)
+    # OpenAL Soft, as a library of its own (LGPL)
+    enable_language(CXX)
+    set(ALSOFT_UTILS OFF)
+    set(ALSOFT_EXAMPLES OFF)
+    set(ALSOFT_INSTALL OFF)
+    set(ALSOFT_UPDATE_BUILD_VERSION OFF)
+    set(ALSOFT_ENABLE_MODULES OFF)
+    set(ALSOFT_BACKEND_WAVE OFF)
+    set(ALSOFT_BACKEND_OBOE OFF)
+    set(ALSOFT_REQUIRE_OPENSL ON)
+    add_subdirectory(${PORT}/../openal openal)
+else()
+    # To try the game on a PC, with that one's OpenAL
+    list(APPEND PORT_SOURCES ${PC_MAIN})
+endif()
+add_library(emugo_stardew SHARED ${PORT_SOURCES})
+target_compile_options(emugo_stardew PRIVATE -std=gnu11 -Wall)
+target_include_directories(emugo_stardew PRIVATE . ${PORT_COMMON} ${PORT_SDL}/include ${PORT}/lz4/lib
+    ${PORT}/../openal/include)
+target_link_options(emugo_stardew PRIVATE -Wl,--no-undefined)
+port_dotnet(emugo_stardew)
+target_link_libraries(emugo_stardew PRIVATE stardew_sdl GLESv3)

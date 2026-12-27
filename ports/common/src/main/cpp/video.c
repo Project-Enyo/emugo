@@ -9,6 +9,9 @@
 
 #include "SDL.h"
 #include "events/SDL_events_c.h"
+#include "events/SDL_keyboard_c.h"
+#include "events/SDL_mouse_c.h"
+#include "events/SDL_touch_c.h"
 #include "video/SDL_egl_c.h"
 #include "video/SDL_sysvideo.h"
 
@@ -24,16 +27,25 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static void *wanted;
 static int width, height;
 static bool paused, quitting, idle = true;
-static uint32_t pad_buttons;
-static int16_t pad_axes[PAD_AXES] = {0, 0, 0, 0, SDL_JOYSTICK_AXIS_MIN, SDL_JOYSTICK_AXIS_MIN};
+#define AT_REST {0, 0, 0, 0, SDL_JOYSTICK_AXIS_MIN, SDL_JOYSTICK_AXIS_MIN}
+static uint32_t pad_buttons[PADS];
+static int16_t pad_axes[PADS][PAD_AXES] = {AT_REST, AT_REST, AT_REST, AT_REST};
+static int pad_count = 1;
 static bool playstation;
+#define FINGER_EVENTS 64
+static struct finger {
+    int id, x, y;
+    bool down;
+} fingers[FINGER_EVENTS];
+static int finger_count;
 
 /* The game's thread only. */
 static void *shown;
 static EGLSurface surface = EGL_NO_SURFACE;
 static SDL_GLContext context;
-static SDL_Joystick *pad;
-static bool pad_failed, quit_sent;
+static SDL_Joystick *pads[PADS];
+static bool pad_failed, quit_sent, focused;
+static int16_t stick_x, stick_y;
 
 static void release_window(void *window) {
 #ifndef EMUGO_OFFSCREEN
@@ -88,12 +100,16 @@ void port_ended(void) {
     pthread_mutex_unlock(&lock);
 }
 
-void port_pad(uint32_t buttons, const int16_t axes[PAD_AXES]) {
+void port_pad_of(int pad, uint32_t buttons, const int16_t axes[PAD_AXES]) {
+    if (pad < 0 || pad >= PADS) return;
     pthread_mutex_lock(&lock);
-    pad_buttons = buttons;
-    SDL_memcpy(pad_axes, axes, sizeof(pad_axes));
+    pad_buttons[pad] = buttons;
+    SDL_memcpy(pad_axes[pad], axes, sizeof(pad_axes[pad]));
+    if (pad >= pad_count) pad_count = pad + 1;
     pthread_mutex_unlock(&lock);
 }
+
+void port_pad(uint32_t buttons, const int16_t axes[PAD_AXES]) { port_pad_of(0, buttons, axes); }
 
 void port_playstation_prompts(bool value) { playstation = value; }
 
@@ -125,14 +141,22 @@ static bool make_surface(_THIS) {
     return true;
 }
 
+static void end_audio(void) {
+    static bool done;
+    if (!done) port_audio_end();
+    done = true;
+}
+
 /* Between two frames: stops while paused or without a surface, and moves to a new surface. */
 static void gate(_THIS) {
     pthread_mutex_lock(&lock);
-    if (quitting || (!paused && wanted && wanted == shown)) {
-        pthread_mutex_unlock(&lock);
+    bool ending = quitting, go_on = !paused && wanted && wanted == shown;
+    pthread_mutex_unlock(&lock);
+    if (ending) {
+        end_audio();
         return;
     }
-    pthread_mutex_unlock(&lock);
+    if (go_on) return;
     port_audio_pause(true);
     pthread_mutex_lock(&lock);
     while (!quitting) {
@@ -148,8 +172,10 @@ static void gate(_THIS) {
     } else if (surface == EGL_NO_SURFACE && context) {
         SDL_EGL_MakeCurrent(_this, EGL_NO_SURFACE, context);
     }
+    ending = quitting;
     pthread_mutex_unlock(&lock);
-    port_audio_pause(false);
+    if (ending) end_audio();
+    else port_audio_pause(false);
 }
 
 static int create_window(_THIS, SDL_Window *window) {
@@ -228,11 +254,11 @@ static int swap_window(_THIS, SDL_Window *window) {
 /* ---- Events ---- */
 
 static int rumble(void *userdata, Uint16 low, Uint16 high) {
-    port_rumble(low, high);
+    port_rumble((int)(intptr_t)userdata, low, high);
     return 0;
 }
 
-static void attach_pad(void) {
+static void attach_pad(int number) {
     SDL_VirtualJoystickDesc desc;
     SDL_zero(desc);
     desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
@@ -243,26 +269,98 @@ static void attach_pad(void) {
     desc.product_id = playstation ? 0x05c4 : 0x028e;
     desc.name = "EmuGo!";
     desc.Rumble = rumble;
+    desc.userdata = (void *)(intptr_t)number;
     int index = SDL_JoystickAttachVirtualEx(&desc);
-    pad = index < 0 ? NULL : SDL_JoystickOpen(index);
-    if (!pad) {
+    pads[number] = index < 0 ? NULL : SDL_JoystickOpen(index);
+    if (!pads[number]) {
         pad_failed = true;
         SDL_Log("No controller: %s", SDL_GetError());
     }
 }
 
-static void pump_events(_THIS) {
-    if (!pad && !pad_failed && SDL_WasInit(SDL_INIT_GAMECONTROLLER)) attach_pad();
+void port_mouse(int x, int y, uint32_t buttons) {
+    SDL_Window *window = SDL_GetMouseFocus();
+    int old_x, old_y;
+    uint32_t old = SDL_GetMouseState(&old_x, &old_y);
+    if (x != old_x || y != old_y) SDL_SendMouseMotion(window, 0, 0, x, y);
+    for (int i = SDL_BUTTON_LEFT; i <= SDL_BUTTON_RIGHT; i++)
+        if ((buttons ^ old) & SDL_BUTTON(i))
+            SDL_SendMouseButton(window, 0, buttons & SDL_BUTTON(i) ? SDL_PRESSED : SDL_RELEASED, i);
+}
+
+void port_key(int scancode, bool down) { SDL_SendKeyboardKey(down ? SDL_PRESSED : SDL_RELEASED, scancode); }
+
+void port_stick(int16_t x, int16_t y) {
+    stick_x = x;
+    stick_y = y;
+}
+
+void port_finger(int id, bool down, int x, int y) {
+    if (port_touch) {
+        port_touch(id, down, x, y);
+        return;
+    }
     pthread_mutex_lock(&lock);
-    uint32_t buttons = pad_buttons;
-    int16_t axes[PAD_AXES];
+    int i = finger_count;
+    /* Only the newest of several movements counts. */
+    if (down)
+        while (i > 0 && fingers[i - 1].id != id) i--;
+    if (down && i > 0 && fingers[i - 1].down) i--;
+    else i = finger_count;
+    if (i == FINGER_EVENTS) i--; /* the game is loading */
+    fingers[i] = (struct finger){id, x, y, down};
+    if (i >= finger_count) finger_count = i + 1;
+    pthread_mutex_unlock(&lock);
+}
+
+static void send_fingers(SDL_Window *window) {
+    struct finger events[FINGER_EVENTS];
+    pthread_mutex_lock(&lock);
+    int count = finger_count;
+    SDL_memcpy(events, fingers, count * sizeof(events[0]));
+    finger_count = 0;
+    pthread_mutex_unlock(&lock);
+    if (!count || !window) return;
+    if (SDL_AddTouch(1, SDL_TOUCH_DEVICE_DIRECT, "EmuGo!") < 0) return;
+    for (int i = 0; i < count; i++) {
+        float x = (float)events[i].x / window->w, y = (float)events[i].y / window->h;
+        SDL_Touch *touch = SDL_GetTouch(1);
+        bool known = false;
+        for (int n = 0; touch && n < touch->num_fingers; n++) known |= touch->fingers[n]->id == events[i].id;
+        if (events[i].down && known) SDL_SendTouchMotion(1, events[i].id, window, x, y, 1);
+        else if (events[i].down != known) SDL_SendTouch(1, events[i].id, window, events[i].down, x, y, 1);
+    }
+}
+
+static void pump_events(_THIS) {
+    send_fingers(_this->windows);
+    if (port_frame && _this->windows) {
+        if (!focused) {
+            focused = true;
+            SDL_SetMouseFocus(_this->windows);
+            SDL_SetKeyboardFocus(_this->windows);
+        }
+        port_frame();
+    }
+    pthread_mutex_lock(&lock);
+    int count = pad_count;
+    uint32_t buttons[PADS];
+    int16_t axes[PADS][PAD_AXES];
+    SDL_memcpy(buttons, pad_buttons, sizeof(buttons));
     SDL_memcpy(axes, pad_axes, sizeof(axes));
     bool quit = quitting && !quit_sent;
     pthread_mutex_unlock(&lock);
-    if (pad) {
-        for (int i = 0; i < PAD_AXES; i++) SDL_JoystickSetVirtualAxis(pad, i, axes[i]);
+    if (port_pads) port_pads(buttons, axes);
+    if (abs(axes[0][0]) < 8000 && abs(axes[0][1]) < 8000 && (stick_x || stick_y)) {
+        axes[0][0] = stick_x;
+        axes[0][1] = stick_y;
+    }
+    for (int n = 0; n < count; n++) {
+        if (!pads[n] && !pad_failed && SDL_WasInit(SDL_INIT_GAMECONTROLLER)) attach_pad(n);
+        if (!pads[n]) break;
+        for (int i = 0; i < PAD_AXES; i++) SDL_JoystickSetVirtualAxis(pads[n], i, axes[n][i]);
         for (int i = 0; i <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT; i++)
-            SDL_JoystickSetVirtualButton(pad, i, (buttons >> i) & 1);
+            SDL_JoystickSetVirtualButton(pads[n], i, (buttons[n] >> i) & 1);
     }
     if (quit) {
         quit_sent = true;
