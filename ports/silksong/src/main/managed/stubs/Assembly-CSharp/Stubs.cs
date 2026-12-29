@@ -8,6 +8,9 @@ public class MenuButtonList : MonoBehaviour {
 public class InputHandler : MonoBehaviour {
   public GamepadType activeGamepadType;
 }
+public class CheatManager : MonoBehaviour {
+  public static bool IsForcingUnloads { get; private set; }
+}
 namespace GlobalEnums {
 public enum CancelAction { DoNothing, GoToExitPrompt = 6 }
 public enum GamepadType { NONE, XBOX_360 = 3, PS4 }

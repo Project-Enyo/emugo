@@ -78,6 +78,7 @@ public static class Pad {
     Menus.Update();
     if (Time.frameCount - checkedAt < 60) return;
     checkedAt = Time.frameCount;
+    Memory.Update();
     // The game sets its own now and then, as after a video.
     if (Screen.height != height) Resize();
     if (Marshal.ReadInt32(shared, PlayStation) == 0) return;

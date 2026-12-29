@@ -107,7 +107,7 @@ Neither the repository nor the add-on contains anything of Unity. At the first s
 
 `SilksongActivity` answers Unity's questions for its paths. The big files, 9 GB, stay in the ROMs folder, where Android gives an app no paths: `silksong.c` redirects Unity's calls to `open()` and `stat()` for them to the files that EmuGo! lends.
 
-`managed` is a small C# library that the game loads as one of its own. `Pad.cs` hands it the controller, rumble and the resolution, and `Menus.cs` leaves out what makes no sense on a handheld: Quit, the keyboard and the display settings. It is compiled against `managed/stubs`, which only name the few classes that it uses.
+`managed` is a small C# library that the game loads as one of its own. `Pad.cs` hands it the controller, rumble and the resolution, and `Menus.cs` leaves out what makes no sense on a handheld: Quit, the keyboard and the display settings. `Memory.cs` makes the game drop the textures of old areas between scenes when memory is short, which it does not notice by itself. It is compiled against `managed/stubs`, which only name the few classes that it uses.
 
 ## How Luka runs
 
