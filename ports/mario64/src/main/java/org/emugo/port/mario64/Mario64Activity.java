@@ -39,8 +39,8 @@ public final class Mario64Activity extends SdlPortActivity {
   private static final List<String> SUPPORTED =
       Arrays.asList("9bef1128717f958171a4afac3ed78ee2bb4e86ce", "8a20a5c83d6ceb0f0506cfc9fa20d8f438cafe51");
   /**
-   * Settings for the first start: no touch controls over the picture, Ghostship's own menu (Select
-   * button) usable with the controller, and 60 pictures per second between the game's 30.
+   * Settings for the first start: no touch controls over the picture, Ghostship's own
+   * windows usable with the controller, and 60 pictures per second between the game's 30.
    */
   private static final String SETTINGS = "{\"CVars\":{\"gTouchControls\":{\"Enabled\":0},"
       + "\"gSettings\":{\"ControlNav\":1,\"InterpolationFPS\":60}}}";

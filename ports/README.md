@@ -119,9 +119,11 @@ The game comes as an installer made with NSIS 2. `Installer` unpacks it on the d
 
 The add-on contains no part of the game. EmuGo! looks for the ROM in `ports/mario64` and then in `n64`, and recognises it by the checksum in its header, whatever its name and byte order. At the first start `ExtractProvider` runs Ghostship's extractor, Torch, in a process of its own and creates `sm64.o2r` inside the add-on. That happens again for another ROM or when an update brings new recipes.
 
-Ghostship's own build file builds the app. `mario64/src/main/cpp/cmake/SDL2Config.cmake` hands it our SDL and works around a class name that Ghostship and Torch both use. The Select button opens Ghostship's own menu.
+Ghostship's own build file builds the app. `mario64/src/main/cpp/cmake/SDL2Config.cmake` hands it our SDL and works around a class name that Ghostship and Torch both use.
 
-Ghostship's own achievements are left out: `cmake/no_achievements.cmake` swaps their sources for `achievements.cpp`.
+Ghostship's own achievements are left out: `cmake/no_achievements.cmake` swaps their sources for `achievements.cpp`. So is its menu: `main.c` takes the Select button out, and `no_menu.cpp` closes what an earlier version left open.
+
+On Mario's face in the title screen a finger is the hand. `face_touch.cpp` does that: `cmake/face_touch.cmake` makes the linker send the game's calls into the code of the face through it.
 
 ## Releasing
 

@@ -27,7 +27,7 @@ android {
                 arguments '-DANDROID_STL=c++_shared', '-DCMAKE_BUILD_TYPE=Release', '-DUSE_OPENGLES=ON',
                         "-DSDL2_DIR=${file('src/main/cpp/cmake')}", '-DUSE_SATELLA=OFF',
                         '-DENABLE_TCC_COMPILER=OFF', "-DFETCHCONTENT_BASE_DIR=${libraries}",
-                        "-DCMAKE_PROJECT_Ghostship_INCLUDE=${file('src/main/cpp/cmake/no_achievements.cmake')}"
+                        "-DCMAKE_PROJECT_Ghostship_INCLUDE=${file('src/main/cpp/cmake/no_achievements.cmake')};${file('src/main/cpp/cmake/face_touch.cmake')};${file('src/main/cpp/cmake/no_menu.cmake')}"
             }
         }
     }
