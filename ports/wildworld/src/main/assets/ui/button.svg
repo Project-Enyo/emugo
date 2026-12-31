@@ -1,0 +1,6 @@
+<!-- Opens the menu, which comes up from below. Outline and rim have one color. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 16">
+  <rect id="outline" fill="#2878a8" x="0" y="0" width="24" height="16" rx="4"/>
+  <rect id="rim" fill="#40f8a0" x="1.3" y="1.3" width="21.4" height="13.4" rx="2.9"/>
+  <path id="fill" fill="#2878a8" stroke="#2878a8" stroke-width="0.8" d="M11.5 2.7 L16.4 7.6 L14 7.6 L14 12.5 L9 12.5 L9 7.6 L6.6 7.6 Z"/>
+</svg>

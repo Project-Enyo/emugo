@@ -1,0 +1,4 @@
+<!-- A sign in the game's texts. The letters' line is at 13. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 16">
+  <path fill="#000000" d="M4.50 3.30 L5.88 6.40 L9.26 6.75 L6.73 9.03 L7.44 12.35 L4.50 10.65 L1.56 12.35 L2.27 9.03 L-0.26 6.75 L3.12 6.40 Z"/>
+</svg>

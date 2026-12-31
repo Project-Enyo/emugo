@@ -1,5 +1,7 @@
 package org.emugo.frontend;
 
+import android.database.Cursor;
+import android.content.ContentResolver;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -9,6 +11,7 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.util.Log;
+import java.io.OutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -22,6 +25,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.emugo.shared.N64Rom;
+import org.emugo.shared.NdsRom;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -43,7 +47,8 @@ final class Ports {
     final int version;
     /**
      * One of these files must be there, anywhere in the port's folder; none if it needs no files.
-     * For a port that needs a ROM: the checksums in the headers of the ROMs it can use.
+     * For a port that needs a ROM: the ROMs it can use, by the checksums in their headers, or for
+     * the Nintendo DS by their game codes.
      */
     final String[] markers;
     /** The system in whose folder the ROM may be as well, or null for a port with files. */
@@ -106,6 +111,9 @@ final class Ports {
           "Hollow Knight Silksong_Data/globalgamemanagers"),
       new Port("Luka und das geheimnisvolle Silberpferd", "luka", "LukaActivity", "ReLuka", 1,
           R.string.port_guide_luka, 0, null, null, "media/media.cfg", "Luka.exe"),
+      // Europe, US and Japan.
+      new Port("Animal Crossing: Wild World", "wildworld", "WildWorldActivity", "melonDS", 1,
+          R.string.port_guide_wildworld, 0, null, "nds", "ADMP", "ADME", "ADMJ"),
       // The template for new ports; it needs no files.
       new Port("Demo", "demo", "DemoActivity", "SDL", 1, R.string.port_guide_demo, 0,
           null, null).together(24643)};
@@ -279,10 +287,10 @@ final class Ports {
         files = library.ensureFolderIn(library.ensureFolderIn(library.rootDocument(), "ports"),
             port.folder);
         if (files != null && port.romSystem != null) {
-          rom = findRom(library, files, port.markers, 0);
+          rom = findRom(library, files, port, 0);
           if (rom == null)
             rom = findRom(library, library.findChild(library.rootDocument(), port.romSystem),
-                port.markers, 0);
+                port, 0);
           found = rom != null;
         } else {
           found = files != null
@@ -298,6 +306,7 @@ final class Ports {
         }
       }
       Uri filesFolder = files, romFile = rom, savesFolder = saves, shotsFolder = screenshots;
+      Uri ownSave = found && session == null ? saveBesideRom(library, port, rom, saves) : null;
       Intent extras = new Intent();
       if (!pictures.isEmpty())
         extras.putExtra("org.emugo.port.ARTWORK", artwork.toString())
@@ -318,7 +327,11 @@ final class Ports {
         else if (installedVersion(activity, port) < port.version) offerAddOn(activity, port, newestUrl(activity, port));
         else if (savesFolder == null)
           PocketNotice.show(activity, R.string.port_no_save_folder);
-        else start(activity, library, game, port, filesFolder, romFile, savesFolder, shotsFolder, avatar, session, extras);
+        else {
+          Runnable start = () -> start(activity, library, game, port, filesFolder, romFile, savesFolder, shotsFolder, avatar, session, extras);
+          if (ownSave == null) start.run();
+          else offerSave(activity, library, port, ownSave, savesFolder, start);
+        }
       });
     }, "EmuGo-port").start();
   }
@@ -344,16 +357,16 @@ final class Ports {
     return false;
   }
 
-  /** The ROM with one of these header checksums, whatever its name and byte order. */
-  private static Uri findRom(Library library, Uri folder, String[] checksums, int depth) {
+  /** The port's ROM, whatever its name and byte order. */
+  private static Uri findRom(Library library, Uri folder, Port port, int depth) {
     List<Library.Item> items = library.children(folder);
     // Each file has to be opened, so the likely ones come first.
-    items.sort(Comparator.comparing(
-        item -> !item.name.toLowerCase(Locale.ROOT).contains("mario")));
+    String likely = port.romSystem.equals("nds") ? "animal" : "mario";
+    items.sort(Comparator.comparing(item -> !item.name.toLowerCase(Locale.ROOT).contains(likely)));
     for (Library.Item item : items) {
-      if (item.directory() || !N64Rom.isRom(item.name)) continue;
+      if (item.directory() || !isRom(port, item.name)) continue;
       try (InputStream in = library.context.getContentResolver().openInputStream(item.uri)) {
-        if (Arrays.asList(checksums).contains(N64Rom.headerChecksum(in, item.name))) return item.uri;
+        if (Arrays.asList(port.markers).contains(romMark(port, in, item.name))) return item.uri;
       } catch (IOException | RuntimeException e) {
         Log.w("EmuGo-ports", "Cannot read " + item.name, e);
       }
@@ -361,10 +374,86 @@ final class Ports {
     if (depth < MAX_DEPTH)
       for (Library.Item item : items)
         if (item.directory()) {
-          Uri found = findRom(library, item.uri, checksums, depth + 1);
+          Uri found = findRom(library, item.uri, port, depth + 1);
           if (found != null) return found;
         }
     return null;
+  }
+
+  /** The size of Wild World's save. Other emulators append their own data, which this one cannot read. */
+  private static final int NDS_SAVE = 256 * 1024;
+
+  /** The save that an emulator left next to the ROM, while the port has none of its own, or null. */
+  private static Uri saveBesideRom(Library library, Port port, Uri rom, Uri saves) {
+    if (!"nds".equals(port.romSystem) || rom == null || saves == null
+        || library.findChild(saves, port.fileName + ".sav") != null)
+      return null;
+    String id = DocumentsContract.getDocumentId(rom);
+    int dot = id.lastIndexOf('.');
+    if (dot <= id.lastIndexOf('/')) return null;
+    Uri save = DocumentsContract.buildDocumentUriUsingTree(library.root, id.substring(0, dot) + ".sav");
+    try (Cursor cursor = library.context.getContentResolver().query(
+             save, new String[] {DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+      return cursor != null && cursor.moveToFirst() && cursor.getLong(0) == NDS_SAVE ? save : null;
+    } catch (RuntimeException e) {
+      return null; // there is none
+    }
+  }
+
+  /** Copies it if the player wants that. The file next to the ROM stays as it is. */
+  private static void offerSave(Activity activity, Library library, Port port, Uri save, Uri saves,
+      Runnable start) {
+    new PocketDialog.Builder(activity)
+        .setTitle(port.title)
+        .setMessage(activity.getString(R.string.port_save_found))
+        .setPositiveButton(R.string.port_save_copy, (d, w) -> new Thread(() -> {
+          boolean copied;
+          try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
+            copied = copySave(library, port, save, saves);
+          }
+          activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            if (copied) start.run();
+            else PocketNotice.show(activity, R.string.port_save_not_copied);
+          });
+        }, "EmuGo-port-save").start())
+        .setNegativeButton(R.string.port_save_new, (d, w) -> start.run())
+        .show();
+  }
+
+  private static boolean copySave(Library library, Port port, Uri save, Uri saves) {
+    ContentResolver resolver = library.context.getContentResolver();
+    Uri copy = null;
+    try {
+      byte[] data;
+      try (InputStream in = resolver.openInputStream(save)) {
+        data = in.readAllBytes();
+      }
+      if (data.length != NDS_SAVE) return false;
+      copy = DocumentsContract.createDocument(
+          resolver, saves, "application/octet-stream", port.fileName + ".sav");
+      try (OutputStream out = resolver.openOutputStream(copy, "wt")) {
+        out.write(data);
+      }
+      return true;
+    } catch (IOException | RuntimeException e) {
+      Log.w("EmuGo-ports", "Cannot copy the save", e);
+      // Half a save must not stay: the game would start with it.
+      try {
+        if (copy != null) DocumentsContract.deleteDocument(resolver, copy);
+      } catch (IOException | RuntimeException ignored) {
+      }
+      return false;
+    }
+  }
+
+  private static boolean isRom(Port port, String name) {
+    return port.romSystem.equals("nds") ? NdsRom.isRom(name) : N64Rom.isRom(name);
+  }
+
+  /** What tells a ROM apart, as in Port.markers, or null. */
+  private static String romMark(Port port, InputStream in, String name) throws IOException {
+    return port.romSystem.equals("nds") ? NdsRom.gameCode(in, name) : N64Rom.headerChecksum(in, name);
   }
 
   /** Where the game files go. */

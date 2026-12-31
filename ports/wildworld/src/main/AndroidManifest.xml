@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- To play together: packets to EmuGo! on this device. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- No launcher entry: EmuGo! starts it. Its permission is signature-only, so nobody else can.
+         No intent filter either: with one, Android 13 drops intents that do not match it.
+         stateNotNeeded: the process restarts for every game, and Android then starts it again. -->
+    <application android:label="Wild World for EmuGo!" android:icon="@drawable/ic_port" android:theme="@style/PortTheme" android:allowBackup="false" android:isGame="true" android:appCategory="game" android:largeHeap="true">
+        <activity android:name=".WildWorldActivity" android:exported="true" android:permission="org.emugo.permission.PLAY_PORT" android:screenOrientation="sensorLandscape" android:stateNotNeeded="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
+    </application>
+</manifest>

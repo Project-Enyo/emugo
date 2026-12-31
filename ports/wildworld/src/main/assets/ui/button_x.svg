@@ -1,0 +1,6 @@
+<!-- X closes a menu. The letter is from the Input Prompts by Kenney (www.kenney.nl), CC0. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 11">
+  <circle fill="#000000" cx="5.5" cy="5.5" r="5.4"/>
+  <circle fill="#686868" cx="5.5" cy="5.5" r="4.6"/>
+  <path fill="#f8f8f8" d="M2.98 3.54 L4.66 5.50 2.98 7.46 2.98 7.74 3.61 8.30 3.93 8.30 5.50 6.48 7.08 8.30 7.39 8.30 8.02 7.74 8.02 7.46 6.34 5.50 8.02 3.54 8.02 3.26 7.39 2.70 7.08 2.70 5.50 4.53 3.93 2.70 3.61 2.70 2.98 3.26 2.98 3.54 Z"/>
+</svg>

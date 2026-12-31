@@ -92,6 +92,11 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
     return 0;
   }
 
+  /** The most lines the game draws; Android scales them to the screen. */
+  protected int maxLines() {
+    return MAX_HEIGHT;
+  }
+
   /** The game has ended; on the main thread. */
   protected void gameStopped() {}
 
@@ -225,7 +230,7 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
   public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
     if (width == 0) {
       // The size stays for as long as the game runs; Android scales it should the screen change.
-      height = Math.min(h, MAX_HEIGHT);
+      height = Math.min(h, maxLines());
       width = Math.round((float) w * height / h);
       holder.setFixedSize(width, height);
       if (screenShape() <= 0) setPicture(picture(w, h));

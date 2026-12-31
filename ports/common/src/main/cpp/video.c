@@ -217,8 +217,8 @@ static void set_window_size(_THIS, SDL_Window *window) {}
 static void set_window_fullscreen(_THIS, SDL_Window *window, SDL_VideoDisplay *display, SDL_bool on) {}
 static void drawable_size(_THIS, SDL_Window *window, int *w, int *h) {
     pthread_mutex_lock(&lock);
-    *w = width;
-    *h = height;
+    if (w) *w = width;
+    if (h) *h = height;
     pthread_mutex_unlock(&lock);
 }
 static int set_display_mode(_THIS, SDL_VideoDisplay *display, SDL_DisplayMode *mode) { return 0; }

@@ -14,18 +14,19 @@ Each port is an app of its own that EmuGo! installs and starts. That keeps EmuGo
 | `silksong` | an Android host that runs the player's own copy of Hollow Knight: Silksong on Unity's Android player, which comes from a package that players download themselves; [R8](https://r8.googlesource.com/r8) converts its Java part on the device | MIT, R8 is BSD-3-Clause; it contains nothing of Unity or the game |
 | `luka` | an Android host for [ReLuka](https://codeberg.org/ReLuka/ReLuka-1), a rewrite of the engine of Luka und das geheimnisvolle Silberpferd, included as a submodule; the button symbols are Xelu's, CC0 | our part is MIT |
 | `mario64` | an Android host for [Ghostship](https://github.com/HarbourMasters/Ghostship), included as a submodule | MIT |
+| `wildworld` | an Android host for the Nintendo DS emulator [melonDS](https://github.com/melonDS-emu/melonDS), included as a submodule, made to run Animal Crossing: Wild World; `handheld.patch` moves its renderer to OpenGL ES | GPL-3.0 |
 | `sdl` | [SDL](https://github.com/libsdl-org/SDL), a submodule used by all ports but Undertale and Deltarune | zlib |
 | `openal` | [OpenAL Soft](https://github.com/kcat/openal-soft), a submodule used by Stardew Valley as a library of its own | LGPL-2.0-or-later |
 
 EmuGo! and an add-on only talk through intents: EmuGo! starts it above `PortHostActivity`, the add-on opens `PortMenuActivity` for the game menu and gets the choice back as a result. Code from an engine never goes into `shared` or the app.
 
-No port contains game files, and none may ever be added to this repository or to a release.
+No port contains game files, and none may ever be added to this repository or to a release. Wild World comes with a few pictures of its own that show Nintendo's artwork; they are listed below and are the only exception.
 
 ## Building
 
 ```sh
 git submodule update --init --recursive --depth 1
-./gradlew :ports:undertale:assembleRelease :ports:deltarune:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:silksong:assembleRelease :ports:luka:assembleRelease :ports:mario64:assembleRelease
+./gradlew :ports:undertale:assembleRelease :ports:deltarune:assembleRelease :ports:celeste:assembleRelease :ports:stardew:assembleRelease :ports:silksong:assembleRelease :ports:luka:assembleRelease :ports:mario64:assembleRelease :ports:wildworld:assembleRelease
 ```
 
 Building Celeste also needs FMOD Engine for Android, for its headers and to link to it. It is not part of this repository. Download it from [fmod.com/download](https://www.fmod.com/download) with an account of your own (2.03.16, the version that the add-on accepts) and unpack it once:
@@ -57,6 +58,25 @@ A game that draws with Vulkan calls `port_vulkan()` before it opens its window, 
 
 EmuGo! connects two devices and carries the UDP packets of a game between them. A port takes part with `.together(port)` in the app's `Ports.java` and the `INTERNET` permission in its manifest. `port_player()` tells the game who it is: the host's game listens on 127.0.0.1 at that port, the guest's sends to it there. `port_play_together()` opens the menu for it. `demo` shows it in a few lines: press A.
 
+## How Wild World runs
+
+The game itself runs in melonDS, with its recompiler for ARM64. The build copies melonDS's source and applies `wildworld/src/main/cpp/handheld.patch` to the copy, so the submodule stays as it is. `game.cpp` runs the console, `screens.cpp` arranges its two screens on one or two displays, and `platform.cpp` is what melonDS asks of the system. The console's firmware is generated and kept beside the save.
+
+At the first start the game stands still in the black before the title, while the add-on measures how large a picture the device can draw. The size never changes after that.
+
+`handheld.profdata` tells the compiler which code runs most, which makes the game faster. After larger changes to the code it can be made anew, though an old one does no harm:
+
+1. Build with `-PcountCalls`, and with `debuggable true` for the release build in `build.gradle`, and play for a minute or two. The log says `Calls: 0` each time the counts are written.
+2. `adb exec-out run-as org.emugo.port.wildworld cat files/saves/calls.profraw > calls.profraw`
+3. `llvm-profdata merge -o ports/wildworld/src/main/cpp/handheld.profdata calls.profraw`, with the one from the NDK
+4. Delete `calls.profraw` on the device, and take `debuggable` out again.
+
+Pictures in `wildworld/src/main/assets` that are not our own:
+
+- `icons`: item icons from [Nookipedia](https://nookipedia.com/wiki/Category:New_Horizons_inventory_icons), artwork by Nintendo
+- `title.png`: made after Nintendo's logo of the game
+- the X and Y buttons in `ui`: [Kenney](https://kenney.nl), CC0
+
 ## Adding a port
 
 `demo` is a complete port of an ordinary SDL program and needs no game files. To start from it:
@@ -81,7 +101,7 @@ EmuGo! shows what the game databases know about a game. A port can say it better
 }
 ```
 
-`cover`, `logo` and `banner` replace the pictures of the databases, the texts only fill gaps, and everything is optional. A picture is a link, which each device loads by itself, the path of a file in the add-on's assets, or `generated`. For the last, `artwork()` in the activity draws it from the player's own files when the game starts, and it is kept in `emugo/metadata` until there is a new version of the add-on. Never put a picture from a game into this repository or an APK.
+`cover`, `logo` and `banner` replace the pictures of the databases, the texts only fill gaps, and everything is optional. A picture is a link, which each device loads by itself, the path of a file in the add-on's assets, or `generated`. For the last, `artwork()` in the activity draws it from the player's own files when the game starts, and it is kept in `emugo/metadata` until there is a new version of the add-on. Never put a picture from a game into this repository or an APK. The pictures listed under Wild World are the one exception.
 
 EmuGo! only starts add-ons that are signed with its own key, as it lends them the whole ROMs folder. A port by someone else therefore has to become part of this repository; for trying it out, build EmuGo! and the port with a key of your own.
 

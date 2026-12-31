@@ -1,0 +1,9 @@
+<!-- Above the keyboard: other signs, which it has now. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <circle fill="#7048a0" cx="8" cy="8" r="8"/>
+  <circle fill="#40b0e0" cx="7.8" cy="7.5" r="7.5"/>
+  <circle fill="#58e0f0" cx="7.6" cy="7.2" r="7.1"/>
+  <circle fill="#70f8f8" cx="7.4" cy="7" r="6.7"/>
+  <path fill="#0060f8" stroke="#0060f8" stroke-width="1.15" stroke-linejoin="round" d="M4 3.6 L5.6 2.5 Z M5.6 2.5 L5.6 7.2 Z M9.3 3.2 L5.9 12.4 Z"/>
+  <path fill="#0060f8" stroke="#0060f8" stroke-width="1.1" stroke-linejoin="round" d="M10.6 6.9 L8.6 12.4 Z M10.6 6.9 L12.6 12.4 Z M9.3 10.4 L11.9 10.4 Z"/>
+</svg>

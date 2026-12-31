@@ -29,3 +29,7 @@
 	path = ports/luka/reluka
 	url = https://codeberg.org/ReLuka/ReLuka-1.git
 	shallow = true
+[submodule "ports/wildworld/melonds"]
+	path = ports/wildworld/melonds
+	url = https://github.com/melonDS-emu/melonDS.git
+	shallow = true

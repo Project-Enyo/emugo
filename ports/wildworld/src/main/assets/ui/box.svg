@@ -1,0 +1,6 @@
+<!-- What there is to choose from. Everything but the corners, 16 wide, is stretched. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <rect id="outline" fill="#f8f890" x="5" y="5" width="38" height="38" rx="7.4"/>
+  <rect id="rim" fill="#f8c810" x="6" y="6" width="36" height="36" rx="6.4"/>
+  <rect id="fill" fill="#f8f890" x="8" y="8" width="32" height="32" rx="4.8"/>
+</svg>

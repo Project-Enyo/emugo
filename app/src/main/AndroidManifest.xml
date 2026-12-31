@@ -31,6 +31,7 @@
         <package android:name="org.emugo.port.mario64" />
         <package android:name="org.emugo.port.stardew" />
         <package android:name="org.emugo.port.silksong" />
+        <package android:name="org.emugo.port.wildworld" />
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
         <package android:name="org.dolphinemu.dolphinemu" />
         <package android:name="org.dolphinemu.dolphinemu.mmjr" />

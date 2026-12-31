@@ -1,0 +1,10 @@
+<!-- A letter in the pockets. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 14">
+  <rect fill="#000000" x="0.4" y="0.4" width="15.6" height="10.6" rx="1"/>
+  <rect fill="#b86088" x="0" y="0" width="15.2" height="10.2" rx="1"/>
+  <rect fill="#e06088" x="0.8" y="0.8" width="13.6" height="8.7" rx="0.6"/>
+  <path fill="#f8c0d8" d="M1.6 9.5 L1.6 6.4 L6 4.6 L9.2 4.6 L13.6 6.4 L13.6 9.5 Z"/>
+  <path fill="#b86088" d="M0.8 2.4 L6.6 6.4 C7.3 6.9 7.9 6.9 8.6 6.4 L14.4 2.4 L14.4 3.6 L8.9 7.4 C7.9 8 7.3 8 6.3 7.4 L0.8 3.6 Z"/>
+  <path fill="#f8c0d8" d="M0.8 0.8 L14.4 0.8 L14.4 2.4 L8.6 6.4 C7.9 6.9 7.3 6.9 6.6 6.4 L0.8 2.4 Z"/>
+  <path fill="#f8f8f8" d="M1.6 0.8 L13.6 0.8 L13.6 1.4 L10.8 2.8 L4.4 2.8 L1.6 1.4 Z"/>
+</svg>

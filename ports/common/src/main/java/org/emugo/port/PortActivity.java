@@ -581,10 +581,15 @@ public abstract class PortActivity extends Activity {
     });
   }
 
+  /** Whether the borders that the player chose may be around the picture. */
+  protected boolean mayHaveBorders() {
+    return true;
+  }
+
   private void drawBorder() {
     if (border == null) return;
     int width = root.getWidth(), height = root.getHeight();
-    boolean show = borders && picture != null && width > 0 && height > 0
+    boolean show = borders && mayHaveBorders() && picture != null && width > 0 && height > 0
         && NsoFrame.leavesSpace(picture, width);
     border.setImageBitmap(show ? NsoFrame.draw(width, height, picture, avatar) : null);
   }

@@ -1,0 +1,7 @@
+<!-- Behind a title in the menus. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 16">
+  <rect fill="#a828f8" x="0" y="0" width="160" height="16" rx="7.6"/>
+  <rect fill="#c8a0d8" x="1" y="1" width="158" height="14" rx="6.8"/>
+  <rect fill="#e8e8f8" x="1.4" y="1.1" width="157.2" height="13.8" rx="6.6"/>
+  <path fill="#f8f8f8" d="M8 2 L152 2 C154.6 2 156 4 156 6 C156 8.4 153.6 10 150.6 10 L9.4 10 C6.4 10 4 8.4 4 6 C4 4 5.4 2 8 2 Z"/>
+</svg>

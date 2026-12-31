@@ -1,0 +1,6 @@
+<!-- Who says it, on the bubble. Outline is its lower edge here. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="26 108 94 28">
+  <rect id="outline" fill="#70c020" x="28.6" y="112" width="88" height="20" rx="10"/>
+  <rect id="rim" fill="#b0f818" x="28" y="110" width="88.4" height="20" rx="10"/>
+  <rect id="fill" fill="#d8f8a0" x="31.8" y="112" width="80.6" height="16" rx="8"/>
+</svg>
