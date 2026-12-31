@@ -40,8 +40,11 @@ final class Ports {
       "https://cdn.thegamesdb.net/images/cropped_center_thumb/boxart/front/";
 
   static final class Port {
-    final String title, folder, pkg, activity, engine;
-    /** The title as the name of a file or folder, where Android allows no colon. */
+    final String folder, pkg, activity, engine;
+    String title;
+    /** What it was called first; it names what is kept about the game. */
+    final String fileTitle;
+    /** That title as the name of a file or folder, where Android allows no colon. */
     final String fileName;
     /** The add-on version this EmuGo! was made for; an older one is updated first. */
     final int version;
@@ -67,6 +70,7 @@ final class Ports {
     Port(String title, String folder, String activity, String engine, int version, int guide,
         int gamesDbId, String cover, String romSystem, String... markers) {
       this.title = title;
+      this.fileTitle = title;
       this.fileName = title.replace(":", "");
       this.folder = folder;
       this.pkg = "org.emugo.port." + folder;
@@ -75,9 +79,15 @@ final class Ports {
       this.version = version;
       this.guide = guide;
       this.gamesDbId = gamesDbId;
-      this.cover = cover == null ? null : COVERS + cover;
+      this.cover = cover == null || cover.startsWith("https://") ? cover : COVERS + cover;
       this.romSystem = romSystem;
       this.markers = markers;
+    }
+
+    /** Shows another title. Its saves, play time and add-on keep the name that they have. */
+    Port renamed(String title) {
+      this.title = title;
+      return this;
     }
 
     /** The game can be played with someone else; see ports/README.md. */
@@ -112,8 +122,10 @@ final class Ports {
       new Port("Luka und das geheimnisvolle Silberpferd", "luka", "LukaActivity", "ReLuka", 1,
           R.string.port_guide_luka, 0, null, null, "media/media.cfg", "Luka.exe"),
       // Europe, US and Japan.
-      new Port("Animal Crossing: Wild World", "wildworld", "WildWorldActivity", "melonDS", 1,
-          R.string.port_guide_wildworld, 0, null, "nds", "ADMP", "ADME", "ADMJ"),
+      new Port("Animal Crossing: Wild World", "wildworld", "WildWorldActivity", "melonDS", 2,
+          R.string.port_guide_wildworld, 0,
+          "https://emugo.koyu.space/ports/wildworld.jpg", "nds", "ADMP", "ADME", "ADMJ")
+          .renamed("Animal Crossing: Wild World Deluxe"),
       // The template for new ports; it needs no files.
       new Port("Demo", "demo", "DemoActivity", "SDL", 1, R.string.port_guide_demo, 0,
           null, null).together(24643)};
@@ -246,7 +258,7 @@ final class Ports {
   static List<Library.Game> games() {
     List<Library.Game> out = new ArrayList<>();
     for (Port port : PORTS)
-      out.add(new Library.Game(Library.PORTS, port.title, port.title, port.fileName,
+      out.add(new Library.Game(Library.PORTS, port.title, port.fileTitle, port.fileName,
           Uri.parse("port:" + port.folder)));
     return out;
   }
@@ -560,6 +572,9 @@ final class Ports {
     if (covers) {
       DiscordPresence.playingApp(activity, port.pkg, port.title, Library.PORTS.name);
       if (cover != null) DiscordPresence.appImage(port.pkg, cover);
+      // The add-on's own link stays. Without an entry in the databases a search finds other games.
+      if (port.gamesDbId != 0 && (cover == null || cover.equals(port.cover)))
+        DiscordPresence.findCover(game, found -> DiscordPresence.appImage(port.pkg, found));
     }
   }
 

@@ -74,7 +74,8 @@ At the first start the game stands still in the black before the title, while th
 Pictures in `wildworld/src/main/assets` that are not our own:
 
 - `icons`: item icons from [Nookipedia](https://nookipedia.com/wiki/Category:New_Horizons_inventory_icons), artwork by Nintendo
-- `title.png`: made after Nintendo's logo of the game
+- `title.png`: made after Nintendo's logo of the game; `deluxe.png` is ours
+- the pictures in `emugo`: that logo, and the running game
 - the X and Y buttons in `ui`: [Kenney](https://kenney.nl), CC0
 
 ## Adding a port
@@ -94,6 +95,7 @@ EmuGo! shows what the game databases know about a game. A port can say it better
 
 ```json
 {
+  "title": "…",
   "cover": "https://example.org/cover.png",
   "banner": "generated",
   "description": { "en": "…", "de": "…" },
@@ -101,7 +103,7 @@ EmuGo! shows what the game databases know about a game. A port can say it better
 }
 ```
 
-`cover`, `logo` and `banner` replace the pictures of the databases, the texts only fill gaps, and everything is optional. A picture is a link, which each device loads by itself, the path of a file in the add-on's assets, or `generated`. For the last, `artwork()` in the activity draws it from the player's own files when the game starts, and it is kept in `emugo/metadata` until there is a new version of the add-on. Never put a picture from a game into this repository or an APK. The pictures listed under Wild World are the one exception.
+`cover`, `logo` and `banner` replace the pictures of the databases, the texts only fill gaps, and everything is optional. A picture is a link, which each device loads by itself, the path of a file in the add-on's assets, or `generated`. For the last, `artwork()` in the activity draws it from the player's own files when the game starts, and it is kept in `emugo/metadata` until there is a new version of the add-on. Discord loads pictures by link only: `coverLink` gives it one if `cover` is a file; Wild World's is in `website/static/ports`. Never put a picture from a game into this repository or an APK. The pictures listed under Wild World are the one exception.
 
 EmuGo! only starts add-ons that are signed with its own key, as it lends them the whole ROMs folder. A port by someone else therefore has to become part of this repository; for trying it out, build EmuGo! and the port with a key of your own.
 

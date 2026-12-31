@@ -9,7 +9,7 @@
 
 namespace shapes {
 /* In the order of the pictures' names in WildWorldActivity. */
-enum Kind : uint8_t { BUBBLE, NAME, BOX, ARROW, DISC, WHEEL, BUTTON, BUTTONS, PEN, KINDS };
+enum Kind : uint8_t { BUBBLE, NAME, BOX, ARROW, DISC, WHEEL, BUTTON, BUTTONS, PEN, FEATHER, KINDS };
 
 /* Takes what they look like in the game out of the ROM. */
 bool load(const std::vector<uint8_t> &rom);

@@ -63,7 +63,7 @@ final class PortArtwork {
     boolean none = found == null || found.missing;
     String description = localized(context, info.opt("description"));
     if (none && description.isEmpty() && own.cover == null && own.banner == null) return found;
-    return new TheGamesDb.Info(none ? game.title : found.title,
+    return new TheGamesDb.Info(info.optString("title", none ? game.title : found.title),
         none || found.description.isEmpty() ? description : found.description,
         text(none ? "" : found.date, info, "date"),
         text(none ? "" : found.developer, info, "developer"),
@@ -91,7 +91,8 @@ final class PortArtwork {
   /** The cover's link, for Discord, or null. */
   static String coverLink(Ports.Port port) {
     Own own = known.get(port.pkg);
-    String link = own == null || own.info == null ? "" : own.info.optString(COVER, "");
+    String link = own == null || own.info == null ? ""
+        : own.info.optString("coverLink", own.info.optString(COVER, ""));
     return link.startsWith("https://") ? link : port.cover;
   }
 

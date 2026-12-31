@@ -197,17 +197,29 @@ final class DiscordPresence {
   static void playingElsewhere(Context context, Library.Game game) {
     String key = game.uri.toString();
     playingApp(context, key, game.title, game.system.name);
-    if (!key.equals(awayPackage)) return;
+    if (key.equals(awayPackage)) findCover(game, link -> appImage(key, link));
+  }
+
+  /**
+   * The link of the game's cover, on the main thread and only if there is one: from iiDB, whose
+   * covers are square like Discord's pictures, or else from TheGamesDB. The other way around if
+   * the player chose TheGamesDB for artwork.
+   */
+  static void findCover(Library.Game game, java.util.function.Consumer<String> found) {
+    if (!available || !signedIn() || !enabled(app)) return;
     new Thread(() -> {
       Library library = new Library(app);
       TheGamesDb gamesDb = new TheGamesDb(library);
       IiDb iidb = new IiDb(library);
-      try {
-        String link = gamesDb.coverLink(game);
-        if (!usable(link)) link = iidb.coverLink(game);
+      try (BackgroundWork.Scope ignored = BackgroundWork.begin()) {
+        String source = library.get("artworkSource", "Automatic");
+        // "ScreenScraper" is the older name of TheGamesDB in synced settings.
+        boolean gamesDbFirst = source.equals("TheGamesDB") || source.equals("ScreenScraper");
+        String link = gamesDbFirst ? gamesDb.coverLink(game) : iidb.coverLink(game);
+        if (!usable(link)) link = gamesDbFirst ? iidb.coverLink(game) : gamesDb.coverLink(game);
         if (!usable(link)) return;
         String cover = link;
-        main.post(() -> appImage(key, cover));
+        main.post(() -> found.accept(cover));
       } finally {
         gamesDb.close();
         iidb.close();

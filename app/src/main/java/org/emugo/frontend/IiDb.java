@@ -184,7 +184,7 @@ final class IiDb {
         + "&candidates_per_slot=6&include=parent_metadata,game";
     path += "&preferred_region=" + encode(regionName(region));
     if (parentId != null) path += "&parent_id=" + parentId;
-    else path += "&title=" + encode(Library.searchName(game).replaceAll("\\s*[\\[(][^\\])]*[\\])]", "").replace('_',' ').trim());
+    else path += "&title=" + encode(searchTitle(game));
     JSONObject result = get(path);
     JSONObject match = result.optJSONObject("match");
     JSONObject parent = match == null ? null : match.optJSONObject("parent");
@@ -338,17 +338,48 @@ final class IiDb {
       return info;
     } catch (Exception e) { return null; }
   }
-  /** The web address of the game's cover, or "" if none was saved. Not for the main thread. */
+  /**
+   * The web address of the game's cover, or "" if there is none. It is looked up if it was not
+   * saved, as in entries of older versions. Not for the main thread.
+   */
   String coverLink(Library.Game game) {
     try {
       Uri uri = file(stem(game) + ".json");
-      if (uri == null) return "";
-      return new JSONObject(new String(readLimited(
+      JSONObject json = uri == null ? null : new JSONObject(new String(readLimited(
           library.context.getContentResolver().openInputStream(uri), 1024 * 1024),
-          StandardCharsets.UTF_8)).optString("coverUrl", "");
+          StandardCharsets.UTF_8));
+      if (json != null && json.has("coverUrl")) return json.optString("coverUrl", "");
+      if (json != null && json.optBoolean("missing") || !configured() || !online()) return "";
+      // The saved title is that of the entry, which may have been chosen by hand.
+      String link = findCover(json == null ? searchTitle(game) : json.optString("title", game.title),
+          gameRegion(game));
+      if (json != null) {
+        json.put("coverUrl", link);
+        try (OutputStream out = library.context.getContentResolver().openOutputStream(uri, "wt")) {
+          out.write(json.toString(2).getBytes(StandardCharsets.UTF_8));
+        }
+      }
+      return link;
     } catch (Exception e) {
       return "";
     }
+  }
+  private String findCover(String title, String region) throws Exception {
+    api.acquire();
+    try {
+      JSONObject match = get("resolve?artwork=recommended&slots=boxart&candidates_per_slot=1"
+          + "&include=parent_metadata,game&preferred_region=" + encode(regionName(region))
+          + "&title=" + encode(title)).optJSONObject("match");
+      JSONObject parent = match == null ? null : match.optJSONObject("parent");
+      if (parent == null || !"matched".equals(match.optString("status"))
+          || parent.optInt("id") <= 0) return "";
+      String link = mostLiked(parent.optInt("id"), "boxart", region);
+      return link == null ? "" : link;
+    } finally { api.release(); }
+  }
+  private static String searchTitle(Library.Game game) {
+    return Library.searchName(game).replaceAll("\\s*[\\[(][^\\])]*[\\])]", "")
+        .replace('_', ' ').trim();
   }
   private Info save(Library.Game game, Info info, String coverUrl, String logoUrl,
       String bannerUrl) throws Exception {

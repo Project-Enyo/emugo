@@ -36,5 +36,6 @@ struct Shape {
     float left, right, advance;
 };
 void set_shapes(std::vector<Shape> shapes);
+const std::vector<Shape> &shapes();
 void find(const uint8_t *pixels, int width, int height, std::vector<melonDS::GLRenderer::sLetter> &out);
 }

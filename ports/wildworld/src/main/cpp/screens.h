@@ -20,11 +20,12 @@ struct Point {
 struct Shown {
     int world; /* the screen with the 3D world, 0 for the upper one, or -1 if there is none */
     bool upper_dark, lower_dark;
+    bool loading = false; /* the lower one has been left black */
     bool operator==(const Shown &) const = default;
 };
 
 /* What the app draws itself at the start and on the title screen, in a better quality. */
-enum Art { LOGO, COPYRIGHT, TOUCH, SPLASH, ARTS };
+enum Art { LOGO, COPYRIGHT, TOUCH, SPLASH, DELUXE, ARTS };
 struct Title {
     bool logo = false;
     GLuint own = 0;     /* the game's logo, whose dots say how it leaves */
@@ -42,6 +43,12 @@ struct Letter {
     int order; /* as that of the shapes: those with a lower one are in front of it */
     float there = 1; /* how much of it is seen yet */
     float move_x = 0, move_y = 0; /* it is shown so far from there, on its way */
+    int box[2] = {}; /* the columns of what is selected, from x on, with its first letter */
+    /* Only for what is typed, see typing.h: */
+    float narrow = 1;
+    float box_at[2] = {}; /* where that box is seen */
+    int from = -1;        /* the column that has its color */
+    bool covered = false; /* there is something in front of it */
 };
 struct Text {
     std::vector<Letter> letters;
@@ -60,6 +67,8 @@ bool fetch_clipboard(std::string &text);
 void put_clipboard(const std::string &text);
 /* The second display stays black while something is only tried. The caller covers the main one. */
 void cover(bool now);
+/* The taxi alone, while the game stands still for a moment. */
+void draw_loading(int width, int height);
 /* The screen that has the logo on the DS is shown. */
 bool upper_shown();
 /* The upper screen is not on any display. */
@@ -97,6 +106,13 @@ void next_layout();
 
 /* The stylus on the lower screen while a finger is on it. */
 bool touching(Point &at);
+/* Whether the menu with one's things is there, and shows one's designs. One that is dropped on the pattern behind the menu
+ * becomes that pattern. */
+void show_menu(bool now, bool designs);
+/* Whether a finger has been on that pattern for so long now that the first one is wanted again: once each time. */
+bool pattern_held();
+/* Once after the feather was pressed, which asks whether to save. */
+bool save_pressed();
 
 /* From the app's thread. */
 void finger(int id, bool down, int x, int y);

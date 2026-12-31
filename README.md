@@ -92,7 +92,7 @@ Ports on the Home screen lists games that run natively from your own files. No g
 | Hollow Knight: Silksong | `ports/silksong` | the Linux version, and Unity's Android package, see below | Unity 6, from your own package |
 | Luka und das geheimnisvolle Silberpferd | `ports/luka` | the installer `Luka.exe`, or the folders `media` and `save` of the installed game | [ReLuka](https://codeberg.org/ReLuka/ReLuka-1) |
 | Super Mario 64 | `ports/mario64` or `n64` | your ROM, US or Japanese version, as `.z64`, `.n64`, `.v64` or `.zip` | [Ghostship](https://github.com/HarbourMasters/Ghostship) |
-| Animal Crossing: Wild World | `ports/wildworld` or `nds` | your ROM, as `.nds` or `.zip` | [melonDS](https://github.com/melonDS-emu/melonDS) |
+| Animal Crossing: Wild World Deluxe | `ports/wildworld` or `nds` | your ROM, as `.nds` or `.zip` | [melonDS](https://github.com/melonDS-emu/melonDS) |
 
 The first start copies the game files into the add-on. Silksong is too big for that: all but its small files are read where they are. Super Mario 64 is created from your ROM on the device at that point, which takes a moment, and Luka is unpacked from its installer. Saves are kept in `emugo/saves/<game>`, in the same format as on a computer, so you can bring a save along. Borders, the game menu and its shortcut, screenshots and play time work as in the built-in emulators.
 
@@ -180,7 +180,7 @@ Home > RetroAchievements opens your profile inside EmuGo!, with your points and 
 
 ## Discord
 
-Settings > Integrations > Discord shows what you are playing on your Discord profile, including the RetroAchievements status line and the game's icon.
+Settings > Integrations > Discord shows what you are playing on your Discord profile, including the RetroAchievements status line and the game's icon. Without one from RetroAchievements, it is the cover from iiDB or TheGamesDB.
 
 Android games started from EmuGo! and games it opens in RetroArch or a standalone emulator such as Dolphin are shown too, until you return to EmuGo!. Apps count as games when Android says so or when you choose "Mark as game" in their Select menu. Games opened on the second screen are not shown.
 

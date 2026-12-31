@@ -175,6 +175,8 @@ public final class CoreActivity extends Activity {
   private Banner raPopup;
   private long playStarted;
   private String raGameImage;
+  /** For Discord while there is no picture from RetroAchievements. */
+  private String coverLink;
   private int raGameId;
   private final Runnable presenceTicker = new Runnable() {
     public void run() {
@@ -286,6 +288,11 @@ public final class CoreActivity extends Activity {
     secondKey = menuKeys[1];
     playStarted = System.currentTimeMillis();
     updatePresence();
+    Library.Game shown = currentGame();
+    if (shown != null && !guest) DiscordPresence.findCover(shown, link -> {
+      coverLink = link;
+      if (!isFinishing() && !isDestroyed()) updatePresence();
+    });
     setPaused(false); // a pause left over from the previous game
     frame = new FrameView();
     setContentView(frame);
@@ -2987,7 +2994,8 @@ public final class CoreActivity extends Activity {
       state = state.replaceAll("\\[[^\\]]*\\]", "").replaceAll("\\s{2,}", " ")
                   .replaceAll("[\\s,;:|·-]+$", "").trim();
     if (state == null || state.isEmpty()) state = systemName;
-    DiscordPresence.playing(this, gameTitle, state, raGameImage, systemName, playStarted,
+    DiscordPresence.playing(this, gameTitle, state,
+        raGameImage != null && !raGameImage.isEmpty() ? raGameImage : coverLink, systemName, playStarted,
         raGameId > 0 ? "https://retroachievements.org/game/" + raGameId : null);
   }
   private void showEmulationMenu() {

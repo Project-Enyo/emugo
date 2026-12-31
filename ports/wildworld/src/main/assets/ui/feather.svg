@@ -1,0 +1,6 @@
+<!-- Beside the button for the menu, and like it: asks whether to save. The feather is open along its shaft. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 16">
+  <rect id="outline" fill="#2878a8" x="0" y="0" width="24" height="16" rx="4"/>
+  <rect id="rim" fill="#40f8a0" x="1.3" y="1.3" width="21.4" height="13.4" rx="2.9"/>
+  <path id="fill" fill="#2878a8" d="M18.6 2.1 C15.2 2 12.6 2.8 10.9 4.4 L11.3 5.5 L10 5.3 C8.9 6.7 8.4 8.3 8.7 10.1 L5.6 13.2 L6.5 14.1 L9.8 10.8 L17 3.9 L17.4 4.3 L10.7 11.2 C12.4 11.3 13.8 10.9 15 10 L14.6 8.9 L16 9.1 C16.8 8.3 17.4 7.4 17.8 6.4 L16.9 5.7 L18.2 5.3 C18.6 4.3 18.7 3.2 18.6 2.1 Z"/>
+</svg>

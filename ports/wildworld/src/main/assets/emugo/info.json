@@ -1,3 +1,16 @@
 {
-  "players": "1"
+  "title": "Animal Crossing: Wild World Deluxe",
+  "cover": "emugo/cover.jpg",
+  "coverLink": "https://emugo.koyu.space/ports/wildworld.jpg",
+  "logo": "emugo/logo.png",
+  "banner": "emugo/banner.jpg",
+  "developer": "Nintendo EAD, koyu",
+  "publisher": "Nintendo",
+  "date": "2005-11-23",
+  "genre": "Life simulation",
+  "players": "1",
+  "description": {
+    "en": "Move into a small town full of animals and live there at your own pace: furnish your house, fish, catch insects, plant flowers, write letters and make friends with your neighbours, while the clock and the seasons go on as outside your window.\n\nDeluxe brings Nintendo's game of 2005 to your handheld as a mod: in high resolution and widescreen, with real shadows, a new sky, sharp fonts and redrawn menus, on one display or two. It runs from your own ROM, which stays as it is, and those who know their way around can turn down Tom Nook's part-time job.",
+    "de": "Zieh in eine kleine Stadt voller Tiere und lebe dort, wie es dir gefällt: Richte dein Haus ein, angle, fange Insekten, pflanze Blumen, schreib Briefe und freunde dich mit deinen Nachbarn an, während Uhr und Jahreszeiten weiterlaufen wie draußen vor dem Fenster.\n\nDeluxe bringt Nintendos Spiel von 2005 als Mod auf deinen Handheld: in hoher Auflösung und Breitbild, mit echten Schatten, neuem Himmel, scharfer Schrift und neu gezeichneten Menüs, auf einem oder zwei Displays. Es läuft mit deiner eigenen ROM, die unverändert bleibt, und wer sich schon auskennt, kann Tom Nooks Teilzeitjob ablehnen."
+  }
 }

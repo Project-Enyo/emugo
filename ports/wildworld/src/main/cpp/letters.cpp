@@ -13,7 +13,7 @@ using rom::file, rom::number, rom::unpacked;
 std::vector<Glyph> glyphs;
 /* By how many pixels the first column begins with; the widest one first. */
 std::vector<uint16_t> by_start[ROWS + 1];
-std::vector<Shape> shapes;
+std::vector<Shape> drawn;
 constexpr int LONGEST_GAP = 14; /* columns between two words of a line */
 
 /* So much of what a letter is off its place in the game is made good by the space before it, at most by these. */
@@ -109,6 +109,8 @@ bool is_written(const Hit *line, size_t count, const uint8_t *pixels, int width,
     const uint16_t code = glyphs[first.glyph].code;
     if (!varied && count > 2 && (code == '-' || code == '_' || code == '~' || code >= 0x7F)) return false;
     if (count == 1 && ink < 4) return false;
+    /* The dot of an amount of money is a sprite of its own, between the figures. */
+    if (count == 1 && width < 64 && !is_letter(code) && !is_digit(code) && ink < 10) return false;
     for (int y = std::max(first.y + TOP, 0); y < std::min(first.y + BOTTOM, height); y++)
         for (int x = left; x < right; x++) {
             const int color = pixels[y * width + x];
@@ -117,6 +119,21 @@ bool is_written(const Hit *line, size_t count, const uint8_t *pixels, int width,
             else if (paper != color) return false;
         }
     return there == ink;
+}
+
+/* What is selected has the color of the paper, on a box as high as the line. Finds that box: its first column and the one
+ * after its last. */
+bool is_selected(const Hit &h, const uint8_t *pixels, int width, int height, int &left, int &right) {
+    const Glyph &g = glyphs[h.glyph];
+    if (h.y < 1 || h.y + ROWS >= height) return false;
+    for (int x = std::max(h.x + g.first, 0); x < std::min(h.x + g.first + g.columns, width); x++) {
+        const uint8_t *at = pixels + h.y * width + x, box = *at;
+        if (box == h.color || at[(ROWS - 1) * width] != box || at[-width] != h.color || at[ROWS * width] != h.color) continue;
+        for (left = x; left > 0 && pixels[h.y * width + left - 1] == box; left--) {}
+        for (right = x + 1; right < width && pixels[h.y * width + right] == box; right++) {}
+        return true;
+    }
+    return false;
 }
 
 /* all: from the first column on, as many as there are. */
@@ -275,7 +292,8 @@ void add_keys(const std::vector<uint8_t> &rom) {
 
 const std::vector<Glyph> &font() { return glyphs; }
 
-void set_shapes(std::vector<Shape> wanted) { shapes = std::move(wanted); }
+void set_shapes(std::vector<Shape> wanted) { drawn = std::move(wanted); }
+const std::vector<Shape> &shapes() { return drawn; }
 
 bool load(const std::vector<uint8_t> &rom) {
     glyphs.clear();
@@ -424,6 +442,15 @@ void find(const uint8_t *pixels, int width, int height, std::vector<melonDS::GLR
                             labels[from].x > word->x && labels[from].x - word->x < 16 &&
                             std::all_of(labels.begin() + from, labels.begin() + to, [](const Hit &h) { return is_digit(glyphs[h.glyph].code); });
         if (!number && (to - from < 3 || !is_text(&labels[from], to - from))) continue;
+        /* Some look like letters of the text, as a w: with no other ones it is text. */
+        const bool plain = std::all_of(labels.begin() + from, labels.begin() + to, [&](const Hit &l) {
+            const Glyph &a = glyphs[l.glyph];
+            return std::any_of(hits.begin(), hits.end(), [&](const Hit &h) {
+                const Glyph &b = glyphs[h.glyph];
+                return h.color == l.color && h.x + b.first == l.x + a.first && b.columns == a.columns && b.ink == a.ink && std::abs(h.y - l.y) < ROWS;
+            });
+        });
+        if (!number && plain) continue;
         std::copy(labels.begin() + from, labels.begin() + to, labels.begin() + kept);
         kept += to - from;
     }
@@ -511,7 +538,9 @@ void find(const uint8_t *pixels, int width, int height, std::vector<melonDS::GLR
     for (size_t from = 0, to; from < hits.size(); from = to) {
         for (to = from + 1; to < hits.size() && hits[to].color == hits[from].color && hits[to].y == hits[from].y &&
                             hits[to].x - end(hits[to - 1]) <= LONGEST_GAP; to++) {}
-        if (is_text(&hits[from], to - from)) text.insert(text.end(), hits.begin() + from, hits.begin() + to);
+        int left, right;
+        const bool selected = std::all_of(hits.begin() + from, hits.begin() + to, [&](const Hit &h) { return is_selected(h, pixels, width, height, left, right); });
+        if (selected || is_text(&hits[from], to - from)) text.insert(text.end(), hits.begin() + from, hits.begin() + to);
         else if (is_written(&hits[from], to - from, pixels, width, height))
             written.push_back({from, to - from, size_t(std::count_if(hits.begin() + from, hits.begin() + to, [](const Hit &h) { return glyphs[h.glyph].code >= 0x7F && glyphs[h.glyph].code < SIGN; }))});
         else others.insert(others.end(), hits.begin() + from, hits.begin() + to);
@@ -544,6 +573,7 @@ void find(const uint8_t *pixels, int width, int height, std::vector<melonDS::GLR
     std::sort(text.begin(), text.end(), [](const Hit &a, const Hit &b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
 
     float pen = 0;
+    const size_t first_out = out.size();
     for (size_t i = 0; i < text.size(); i++) {
         const Hit &h = text[i];
         const Hit *before = i && text[i - 1].y == h.y ? &text[i - 1] : nullptr;
@@ -559,34 +589,45 @@ void find(const uint8_t *pixels, int width, int height, std::vector<melonDS::GLR
         }
         const Glyph &g = glyphs[glyph];
         float shift = 0;
-        if (glyph < shapes.size()) {
+        if (glyph < drawn.size()) {
             /* Only what is before a letter counts: none moves while the game writes the rest. */
-            const Shape &s = shapes[glyph];
+            const Shape &s = drawn[glyph];
             if (gap <= 2) {
                 float place = h.x + g.first + g.columns / 2.f - (s.left + s.right) / 2;
                 /* Thin ones would touch. */
                 pen += std::clamp((place - pen) * PULL, g.columns < 3 ? CLOSER / 4 : CLOSER, WIDER);
             } else {
                 float off = gap <= LONGEST_GAP ? pen - end(*before) - 1 : 0;
-                pen = h.x + g.first - s.left + off * REST;
+                const float written = gap <= LONGEST_GAP ? pen + 3 : 0; /* wide ones before it take more than their place */
+                pen = std::max(h.x + g.first - s.left + off * REST, written);
             }
             shift = pen - h.x;
             pen += s.advance;
         }
         out.push_back({int16_t(h.x), int16_t(h.y), glyph, h.color, g.width, g.first, g.columns, shift});
     }
+    /* What is selected has a box, which is drawn with its first letter: see typing.cpp. */
+    std::pair<int, int> last{};
+    for (size_t i = 0; i < text.size(); i++) {
+        std::pair<int, int> box;
+        auto &l = out[first_out + i];
+        if (!is_selected(text[i], pixels, width, height, box.first, box.second) || (box == last && i && text[i - 1].y == text[i].y)) continue;
+        l.Box[0] = int16_t(box.first - l.X);
+        l.Box[1] = int16_t(box.second - l.X);
+        last = box;
+    }
     /* Each word is where the game has it, in the middle. */
     for (size_t from = 0, to; from < labels.size(); from = to) {
         float wide = 0;
         for (to = from; to < labels.size() && labels[to].y == labels[from].y && labels[to].color == labels[from].color &&
                         (to == from || labels[to].x - end(labels[to - 1]) <= 2); to++)
-            if (labels[to].glyph < shapes.size()) wide += shapes[labels[to].glyph].advance;
+            if (labels[to].glyph < drawn.size()) wide += drawn[labels[to].glyph].advance;
         float at = (labels[from].x + end(labels[to - 1]) - wide) / 2;
         for (size_t i = from; i < to; i++) {
             const Hit &h = labels[i];
             const Glyph &g = glyphs[h.glyph];
             out.push_back({int16_t(h.x), int16_t(h.y), h.glyph, h.color, g.width, g.first, g.columns, at - h.x});
-            if (h.glyph < shapes.size()) at += shapes[h.glyph].advance;
+            if (h.glyph < drawn.size()) at += drawn[h.glyph].advance;
         }
     }
     /* Each of these is where the game has it, in the middle. */
@@ -595,14 +636,14 @@ void find(const uint8_t *pixels, int width, int height, std::vector<melonDS::GLR
         for (const Hit &h : *list) {
             const Glyph &g = glyphs[h.glyph];
             float shift = 0;
-            if (german && style(h) == DATE && g.code == '/' && german_dot < shapes.size()) {
+            if (german && style(h) == DATE && g.code == '/' && german_dot < drawn.size()) {
                 /* where the slash has its foot */
-                shift = 1.5f - (shapes[german_dot].left + shapes[german_dot].right) / 2;
+                shift = 1.5f - (drawn[german_dot].left + drawn[german_dot].right) / 2;
                 out.push_back({int16_t(h.x), int16_t(h.y), german_dot, h.color, g.width, g.first, g.columns, shift});
                 continue;
             }
-            if (h.glyph < shapes.size())
-                shift = g.first + g.columns / 2.f - (shapes[h.glyph].left + shapes[h.glyph].right) / 2;
+            if (h.glyph < drawn.size())
+                shift = g.first + g.columns / 2.f - (drawn[h.glyph].left + drawn[h.glyph].right) / 2;
             out.push_back({int16_t(h.x), int16_t(h.y), h.glyph, h.color, g.width, g.first, g.columns, shift});
         }
 }

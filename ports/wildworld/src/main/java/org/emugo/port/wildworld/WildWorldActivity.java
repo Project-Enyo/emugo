@@ -13,6 +13,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.Point;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.hardware.display.DisplayManager;
@@ -115,10 +116,10 @@ public final class WildWorldActivity extends SdlPortActivity {
     super.onDestroy();
   }
 
-  /** The space beside the picture is only there for moments, between two scenes. */
+  /** On a screen that has about this shape the space beside the picture is only there for moments, between two scenes. */
   @Override
   protected boolean mayHaveBorders() {
-    return false;
+    return screenShape() > 0;
   }
 
   // ---- Clipboard ----
@@ -177,7 +178,7 @@ public final class WildWorldActivity extends SdlPortActivity {
 
   // ---- Start and title ----
   /** The kinds of pictures, as in screens.h. */
-  private static final int LOGO = 0, COPYRIGHT = 1, TOUCH = 2, SPLASH = 3;
+  private static final int LOGO = 0, COPYRIGHT = 1, TOUCH = 2, SPLASH = 3, DELUXE = 4;
   /** Pixels per pixel of the DS: enough for a display with 1440 lines. */
   private static final int TEXT_SCALE = 8;
   /** What the European game says, in the order of LANGUAGES. */
@@ -194,9 +195,15 @@ public final class WildWorldActivity extends SdlPortActivity {
       Log.w("EmuGo-game", "Logo", e);
       return;
     }
+    try (InputStream in = getAssets().open("deluxe.png")) {
+      Bitmap deluxe = BitmapFactory.decodeStream(in);
+      send(DELUXE, deluxe, deluxe.getHeight() / 22f);
+    } catch (IOException e) {
+      Log.w("EmuGo-game", "Deluxe", e);
+    }
     if (!gameCode.equals("ADMP")) return; // the others' texts are not known
     Typeface bold = Typeface.createFromAsset(getAssets(), "fonts/nunito-bold.ttf");
-    send(COPYRIGHT, text(bold, 14, 0xFFFFF8E0, 0xFF8A4A12, 0, "©2005-2006 Nintendo"), TEXT_SCALE);
+    send(COPYRIGHT, text(bold, 14, 0xFFFFF8E0, 0xFF8A4A12, 16, "©2005-2006 Nintendo", "Mod by koyu"), TEXT_SCALE);
     send(SPLASH, text(bold, 13.2f, 0xFFF0F0F0, 0, 15.3f, "All Rights, including the",
         "copyrights of Game, Scenario,", "Music and Program, reserved", "by NINTENDO."), TEXT_SCALE);
     if (TOUCH_TEXTS[language] != null)
@@ -331,7 +338,7 @@ public final class WildWorldActivity extends SdlPortActivity {
   }
 
   /** Speech bubbles and what is on them, in the order of shapes.h. They are pictures of our own. */
-  private static final String[] SHAPES = {"bubble", "name", "box", "arrow", "disc", "wheel", "button", "buttons", "pen"};
+  private static final String[] SHAPES = {"bubble", "name", "box", "arrow", "disc", "wheel", "button", "buttons", "pen", "feather"};
 
   /** Pixels for one of the DS, and how many of its pixels are between two of them. */
   private static final int SHAPE_SCALE = 6;
@@ -511,6 +518,21 @@ public final class WildWorldActivity extends SdlPortActivity {
     return name == null ? "" : name;
   }
 
+  /** The widest picture of the game: the DS's lines, and the columns that are added at the sides. */
+  private static final float WIDEST = 342 / 192f;
+  /** 0 on a screen that is not wider: the game fills it by itself. */
+  private float shape = -1;
+
+  @Override
+  protected float screenShape() {
+    if (shape < 0) {
+      Point size = new Point();
+      getWindowManager().getDefaultDisplay().getRealSize(size);
+      shape = Math.max(size.x, size.y) > Math.min(size.x, size.y) * (WIDEST + 0.03f) ? WIDEST : 0;
+    }
+    return shape;
+  }
+
   @Override
   protected RectF picture(int w, int h) {
     RectF part = picture;
@@ -524,8 +546,10 @@ public final class WildWorldActivity extends SdlPortActivity {
     activity.picture = new RectF(left, top, right, bottom);
     activity.runOnUiThread(() -> {
       if (activity.isDestroyed()) return;
-      android.view.View screen = activity.getWindow().getDecorView();
-      activity.setPicture(activity.picture(screen.getWidth(), screen.getHeight()));
+      if (activity.screenShape() <= 0) {
+        android.view.View screen = activity.getWindow().getDecorView();
+        activity.setPicture(activity.picture(screen.getWidth(), screen.getHeight()));
+      }
       activity.wantsSecond = dual;
       activity.showSecond();
     });

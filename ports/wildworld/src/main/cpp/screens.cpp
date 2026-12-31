@@ -16,6 +16,7 @@
 #include "menus.h"
 #include "shapes.h"
 #include "signs.h"
+#include "typing.h"
 
 // After melonDS, whose types it does not share.
 #include "SDL.h"
@@ -55,7 +56,26 @@ bool finger_down;
 /* The game overlooks a tap that is only there for a frame or two. */
 constexpr int TAP_FRAMES = 4;
 int finger_seen;
+/* Nor does it take a design along, or put it down, if the stylus does not rest before and after. */
+constexpr int REST_FRAMES = 6, DROP_FRAMES = 8;
+int finger_least = TAP_FRAMES;
+int finger_rests; /* so much longer it stays here: */
+Point finger_first;
 bool finger_lifted;
+/* On a keyboard the next finger is often there before the last one is gone, and the game overlooks keys that follow each
+ * other faster than this: they wait for their turn. */
+constexpr int KEY_FRAMES = 5;
+bool keyboard;
+std::vector<Point> keys_waiting;
+bool key_held; /* the last of them still is */
+int finger_away; /* so much longer nothing is touched */
+bool menu;             /* the one with one's things is there */
+bool designs;          /* and shows them */
+bool on_design;        /* and the finger took one of them */
+bool on_pattern;       /* it is on what is behind the menu, which goes on beside the DS's screen */
+/* Since when a finger has been on that, in pictures of the game, or -1. */
+constexpr int HOLD_FRAMES = 45;
+int pattern_frames = -1;
 
 int world = -1;       /* the screen with the 3D world, or -1 until there is one */
 int alone = -1;       /* the screen that has all the display, as the other one is black */
@@ -66,8 +86,21 @@ std::string settings;
 Pictures pictures;
 Rect button_place; /* the one for the menu, on the main display */
 bool on_button;    /* the stylus is on what it stands for */
+bool save_wanted, feather_finger; /* that one is on it */
+/* The feather is to the left of it, this far. Fingers need some room around both. */
+constexpr float FEATHER = 26, ROOM = 8, BETWEEN = 1;
 GLuint circle_program;
 GLint circle_place_at, circle_at;
+GLuint taxi_program;
+GLint taxi_place_at, taxi_time_at, taxi_light_at, taxi_dot_at;
+/* A door that opens is not loading yet. */
+constexpr int TAXI_WAITS = 20;
+constexpr float TAXI_AWAY = 60; /* from the edges of a picture of 1920 x 1080 */
+constexpr float TAXI_WIDTH = 2.16f; /* from one bumper to the other, in the units of its program */
+constexpr float TAXI_COMES = 1 / 12.f, TAXI_GOES = 1 / 5.f;
+int taxi_age, black_for;
+bool welcoming, welcomed; /* the first screen, with the copyright, has been there */
+float taxi_light;
 GLuint program, art_program, smooth_program, vertex_array;
 GLint art_place_at, art_box_at, art_age_at, art_light_at, smooth_place_at, smooth_box_at, smooth_columns_at, smooth_light_at;
 /* A picture of the app's own, from the app's thread before the game starts. */
@@ -145,6 +178,97 @@ uniform vec3 circle; // its middle, from the lower left corner of the display, a
 out vec4 color;
 void main() {
     color = vec4(0.0, 0.0, 0.0, clamp(distance(gl_FragCoord.xy, circle.xy) - circle.z + 0.5, 0.0, 1.0));
+}
+)";
+/* The game's taxi, which drives on the spot in the lower right corner while there is nothing but black: it shakes, its
+ * wheels turn, and little clouds come out behind it. */
+const char *TAXI = R"(#version 300 es
+precision highp float;
+uniform float time, light, dot_size; // in seconds; from 0 to 1; one of the display's pixels
+in vec2 at;
+out vec4 color;
+vec4 all;
+float Box(vec2 p, vec2 half_size, float r) {
+    vec2 d = abs(p) - half_size + r;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+float Join(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+void Paint(float d, vec3 c, float much) {
+    float a = clamp(0.5 - d / dot_size, 0.0, 1.0) * much;
+    all = vec4(mix(all.rgb, c, a), a + all.a * (1.0 - a));
+}
+void Wheel(vec2 p) {
+    Paint(length(p) - 0.2, vec3(0.13, 0.11, 0.12), 1.0);
+    Paint(length(p) - 0.125, vec3(0.86, 0.84, 0.78), 1.0);
+    float turn = -time * 11.0;
+    vec2 q = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * p;
+    float spokes = min(min(Box(q, vec2(0.1, 0.014), 0.01), Box(vec2(q.x * 0.5 + q.y * 0.866, q.y * 0.5 - q.x * 0.866), vec2(0.1, 0.014), 0.01)),
+                       Box(vec2(q.x * 0.5 - q.y * 0.866, q.y * 0.5 + q.x * 0.866), vec2(0.1, 0.014), 0.01));
+    Paint(spokes, vec3(0.52, 0.48, 0.45), 1.0);
+    Paint(length(p) - 0.04, vec3(0.42, 0.27, 0.2), 1.0);
+}
+void main() {
+    vec2 p = vec2(mix(-2.6, 1.3, at.x), mix(1.05, -0.5, at.y));
+    const vec3 BROWN = vec3(0.45, 0.25, 0.19), DEEP = vec3(0.33, 0.17, 0.14), CREAM = vec3(0.96, 0.92, 0.82);
+    all = vec4(CREAM, 0.0);
+    /* the clouds, the oldest first */
+    for (int i = 4; i >= 0; i--) {
+        float number = floor(time * 1.5) - float(i), age = (fract(time * 1.5) + float(i)) / 5.0;
+        float odd = fract(sin(number * 12.99) * 437.58);
+        vec2 to = vec2(-1.08 - 1.15 * (1.0 - (1.0 - age) * (1.0 - age)), -0.2 + age * (0.25 + 0.3 * odd) + 0.025 * sin(time * 9.0 + number * 2.0));
+        float r = 0.055 + 0.17 * sqrt(age) * (0.8 + 0.4 * odd);
+        vec2 q = p - to;
+        float d = length(q) - r;
+        d = min(d, length(q - r * vec2(0.85, -0.25)) - r * 0.68);
+        d = min(d, length(q + r * vec2(0.85, 0.2)) - r * 0.72);
+        d = min(d, length(q - r * vec2(0.25, 0.6)) - r * 0.66);
+        float fade = smoothstep(0.0, 0.06, age) * (1.0 - smoothstep(0.55, 1.0, age));
+        Paint(d, CREAM, fade);
+    }
+    /* the road is not quite even */
+    float beat = time * 6.2832;
+    float jump = 0.022 * abs(sin(beat * 2.6)) + 0.012 * sin(beat * 4.1), lean = 0.016 * sin(beat * 2.6 + 0.8);
+    vec2 b = p - vec2(0.0, jump);
+    b = vec2(b.x + b.y * lean, b.y - b.x * lean);
+    float lower = Box(b - vec2(0.0, 0.0), vec2(0.98, 0.21), 0.17);
+    float hood = Box(b - vec2(0.55, 0.12), vec2(0.4, 0.17), 0.15);
+    float cabin = Box(vec2(b.x + 0.22 + (b.y - 0.4) * 0.13, b.y - 0.36), vec2(0.6, 0.38), 0.3);
+    float body = Join(Join(lower, hood, 0.12), cabin, 0.14);
+    /* the light on the roof */
+    Paint(Box(b - vec2(-0.24, 0.78), vec2(0.13, 0.085), 0.05), vec3(1.0, 0.86, 0.42), 1.0);
+    Paint(Box(b - vec2(-0.24, 0.72), vec2(0.17, 0.03), 0.02), DEEP, 1.0);
+    /* bumpers */
+    Paint(Box(b - vec2(0.98, -0.13), vec2(0.1, 0.045), 0.04), CREAM, 1.0);
+    Paint(Box(b - vec2(-0.98, -0.13), vec2(0.1, 0.045), 0.04), CREAM, 1.0);
+    Paint(body, BROWN, 1.0);
+    Paint(max(body, b.y + 0.06), DEEP, 1.0);
+    Paint(max(abs(b.y + 0.05) - 0.014, body + 0.02), CREAM, 0.9);
+    /* a gleam along the roof and the hood */
+    Paint(max(abs(body + 0.055) - 0.014, 0.42 - b.y - 0.12 * step(0.35, b.x) * 2.0), vec3(0.66, 0.42, 0.33), 1.0);
+    /* the windows, in one frame */
+    float glass = Box(vec2(b.x + 0.22 + (b.y - 0.4) * 0.2, b.y - 0.37), vec2(0.47, 0.215), 0.17);
+    Paint(glass - 0.035, CREAM, 1.0);
+    vec3 blue = mix(vec3(0.42, 0.68, 0.8), vec3(0.72, 0.9, 0.95), step(0.0, sin((b.x + b.y * 0.7) * 9.0 + 0.6) - 0.55));
+    Paint(glass, blue, 1.0);
+    Paint(max(abs(b.x + 0.2) - 0.026, glass), CREAM, 1.0);
+    /* doors and their handles */
+    Paint(max(abs(b.x + 0.2) - 0.01, max(b.y - 0.12, -0.17 - b.y)), DEEP, 1.0);
+    Paint(Box(b - vec2(-0.08, 0.05), vec2(0.06, 0.017), 0.015), CREAM, 1.0);
+    Paint(Box(b - vec2(-0.5, 0.05), vec2(0.06, 0.017), 0.015), CREAM, 1.0);
+    /* the lamps */
+    Paint(length((b - vec2(0.9, 0.1)) * vec2(1.25, 1.0)) - 0.1, CREAM, 1.0);
+    Paint(length((b - vec2(0.91, 0.1)) * vec2(1.25, 1.0)) - 0.068, vec3(1.0, 0.86, 0.42), 1.0);
+    Paint(Box(b - vec2(-0.95, 0.06), vec2(0.03, 0.06), 0.025), vec3(0.85, 0.27, 0.2), 1.0);
+    /* the wheels stay on the road, each in its arch */
+    for (int i = 0; i < 2; i++) {
+        vec2 hub = vec2(i == 0 ? -0.56 : 0.56, -0.24 + 0.012 * abs(sin(beat * 2.6 + float(i) * 1.7)));
+        Paint(max(length(p - hub) - 0.27, -(p.y - hub.y) - 0.02), vec3(0.2, 0.1, 0.09), 1.0);
+        Wheel(p - hub);
+    }
+    color = vec4(all.rgb * all.a, all.a) * light;
 }
 )";
 /* Pixels stay sharp, with a soft edge as wide as one pixel of the display. */
@@ -505,9 +629,10 @@ void main() {
 )";
 const char *SHADE = R"(#version 300 es
 precision highp float;
-uniform sampler2D dark; // and the way of each part
-uniform sampler2D field; // the ways of who moves
+uniform sampler2D dark; // and the way of each part, and what is not to be shaded: 1 who moves, 2 the crown of a tree
+uniform sampler2D field; // the ways of who moves, and of what is before them
 uniform sampler2D mask; // where they are
+uniform sampler2D body; // the outlines of who walks, as fine as the picture
 uniform vec4 bounds; // of dark, in parts of the picture
 uniform vec3 shade;
 uniform float left;
@@ -516,14 +641,21 @@ out vec4 color;
 void main() {
     vec2 size = bounds.zw - bounds.xy;
     vec4 own = textureLod(dark, (at - bounds.xy) / size, 0.0);
-    float much = own.r, them = own.a;
+    float much = own.r, them = clamp(own.a - 1.0, 0.0, 1.0);
+    vec2 theirs = at;
     if (left > 0.0) {
         vec2 from = (at - own.gb * left - bounds.xy) / size;
         much = all(lessThan(abs(from - 0.5), vec2(0.5))) ? textureLod(dark, from, 0.0).r : 0.0;
         ivec2 near = ivec2(at * vec2(textureSize(field, 0)));
         vec2 there = at - texelFetch(field, near, 0).rg * left;
-        if (texelFetch(mask, near, 0).r > 0.1) them = clamp(textureLod(mask, there, 0.0).r * 3.3 - 2.3, 0.0, 1.0);
+        if (texelFetch(mask, near, 0).r > 0.1) theirs = there;
+        if (texelFetch(mask, near, 0).g > 0.1) {
+            vec2 crown = (at - texelFetch(field, near, 0).ba * left - bounds.xy) / size;
+            if (all(lessThan(abs(crown - 0.5), vec2(0.5)))) them = max(them, textureLod(dark, crown, 0.0).a - 1.0);
+        }
     }
+    // Not on themselves.
+    them = max(them, textureLod(body, theirs, 0.0).r);
     much *= 1.0 - smoothstep(0.2, 0.8, them);
     color = vec4(mix(vec3(1.0), shade, much), 1.0);
 }
@@ -662,10 +794,16 @@ in vec3 from;
 flat in vec4 own; // the columns of the game's letter: beside them there may be one of another color; its layer; how much of it is there
 out vec4 color;
 void main() {
+    /* The box of what is selected: its color is that of the place in own. */
+    if (own.w < 0.0) {
+        if ((int(texelFetch(colors, ivec3(floor(from)), 0).a * 255.0 + 0.5) & 63) != int(own.z + 0.5)) discard;
+        color = vec4(texelFetch(colors, ivec3(floor(vec3(own.xy, from.z))), 0).rgb, 1.0);
+        return;
+    }
     float there = texture(font, at).r * own.w;
     ivec3 pixel = ivec3(floor(vec3(clamp(from.x, own.x, own.y), from.yz)));
     /* Something in front of it, such as a menu, is on another layer. */
-    if (abs(texelFetch(colors, ivec3(floor(from)), 0).a * 255.0 - own.z) > 0.5) discard;
+    if (own.z >= 0.0 && (int(texelFetch(colors, ivec3(floor(from)), 0).a * 255.0 + 0.5) & 63) != int(own.z + 0.5)) discard;
     color = vec4(texelFetch(colors, pixel, 0).rgb * there, there);
 }
 )";
@@ -996,6 +1134,9 @@ struct Table {
         glUseProgram(program);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D_ARRAY, pictures.picture);
+        /* Without this it was whatever the renderer had left there: its sprites then read nothing from their tiles. */
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D, pictures.sky);
         for (GLenum kind : {GL_TEXTURE_2D, GL_TEXTURE_2D_ARRAY}) {
             glActiveTexture(kind == GL_TEXTURE_2D ? GL_TEXTURE3 : GL_TEXTURE0);
             for (GLenum side : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(kind, side, GL_CLAMP_TO_EDGE);
@@ -1072,8 +1213,8 @@ struct Shades {
         program = compile(SHADE, SHADE_CORNERS);
         if (!program) return;
         glUseProgram(program);
-        const char *names[] = {"dark", "field", "mask"};
-        for (int i = 0; i < 3; i++) glUniform1i(glGetUniformLocation(program, names[i]), 6 + i);
+        const char *names[] = {"dark", "field", "mask", "body"};
+        for (int i = 0; i < 4; i++) glUniform1i(glGetUniformLocation(program, names[i]), 6 + i);
         place_at = glGetUniformLocation(program, "place");
         box_at = glGetUniformLocation(program, "box");
         bounds_at = glGetUniformLocation(program, "bounds");
@@ -1098,14 +1239,14 @@ struct Shades {
         glUniform4f(bounds_at, all.Box[0] / whole, all.Box[1] / HEIGHT, all.Box[2] / whole, all.Box[3] / HEIGHT);
         glUniform3fv(shade_at, 1, all.Color);
         glUniform1f(left_at, all.Left);
-        const GLuint textures[] = {all.Dark, all.Field, all.Mask};
-        for (int i = 0; i < 3; i++) {
+        const GLuint textures[] = {all.Dark, all.Field, all.Mask, all.Body};
+        for (int i = 0; i < 4; i++) {
             glActiveTexture(GL_TEXTURE6 + i);
             glBindTexture(GL_TEXTURE_2D, textures[i]);
         }
         glBlendFunc(GL_ZERO, GL_SRC_COLOR);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             glActiveTexture(GL_TEXTURE6 + i);
             glBindTexture(GL_TEXTURE_2D, 0);
         }
@@ -1255,13 +1396,20 @@ void draw_title(const Rect rects[2], const bool is_wide[2], int w, int h) {
         /* The game brings the copyright at once, a while after the logo. */
         constexpr int COPYRIGHT_COMES = 168;
         bool copyright = title.age >= COPYRIGHT_COMES && arts[COPYRIGHT].texture;
+        /* What is new about it pops up with that. */
+        constexpr float POPS = 18;
+        const float since = std::min((title.age - COPYRIGHT_COMES) / POPS, 1.f) - 1;
+        const float deluxe = since < -1 || !arts[DELUXE].texture ? 0 : 1 + 2.7f * since * since * since + 1.7f * since * since;
         if (title.logo && arts[LOGO].texture && (upper.w > 0 || (together && lower.w > 0))) {
             if (upper.w > 0) {
-                draw_art(LOGO, upper, 125, 86.5f, 1, 1, title.age, w, h);
-                if (copyright) draw_art(COPYRIGHT, upper, 128.5f, 182.5f, 1, 1, title.age, w, h);
+                /* A little smaller than the game has it: there is more below it. */
+                draw_art(LOGO, upper, 126, 69, 0.72f, 1, title.age, w, h);
+                if (deluxe > 0) draw_art(DELUXE, upper, 128, 136, 0.79f * deluxe, 1, title.age, w, h);
+                if (copyright) draw_art(COPYRIGHT, upper, 128, 173, 0.85f, 1, title.age, w, h);
             } else {
-                draw_art(LOGO, lower, 128, 65, 0.76f, 1, title.age, w, h);
-                if (copyright) draw_art(COPYRIGHT, lower, 128, 182, 0.56f, 1, title.age, w, h);
+                draw_art(LOGO, lower, 128, 63, 0.64f, 1, title.age, w, h);
+                if (deluxe > 0) draw_art(DELUXE, lower, 128, 122.5f, 0.66f * deluxe, 1, title.age, w, h);
+                if (copyright) draw_art(COPYRIGHT, lower, 128, 179, 0.56f, 1, title.age, w, h);
             }
         }
         if (title.text && arts[TOUCH].texture && lower.w > 0) {
@@ -1503,6 +1651,18 @@ Rect draw_shapes(const Rect rects[2], const bool is_wide[2], int w, int h) {
     std::stable_sort(drawn->letters.begin(), drawn->letters.end(), [](const Letter &a, const Letter &b) { return a.order > b.order; });
     size_t letter = 0;
     Rect menu_button;
+    /* The game has no feather: it is there with the button for the menu. */
+    auto &all = drawn->shapes;
+    const auto button = std::find_if(all.begin(), all.end(), [](const Shape &s) { return s.Kind == shapes::BUTTON; });
+    if (button != all.end() && std::none_of(all.begin(), all.end(), [](const Shape &s) { return s.Kind == shapes::FEATHER; })) {
+        Shape feather = *button;
+        const size_t at = button - all.begin() + 1;
+        feather.Kind = shapes::FEATHER;
+        feather.Place[0] -= FEATHER;
+        feather.Clip[0] = std::max<int>(feather.Clip[0] - int(FEATHER), -columns);
+        if (at <= drawn->moves.size() && at > 0) drawn->moves.insert(drawn->moves.begin() + at, drawn->moves[at - 1]);
+        all.insert(all.begin() + at, feather);
+    }
     for (size_t number = 0; number < drawn->shapes.size(); number++) {
         const Shape &s = drawn->shapes[number];
         const auto [move_x, move_y] = number < drawn->moves.size() ? drawn->moves[number] : std::pair(0.f, 0.f);
@@ -1511,14 +1671,13 @@ Rect draw_shapes(const Rect rects[2], const bool is_wide[2], int w, int h) {
         const float unit = r.h / HEIGHT, beyond = split > 0 || drawing_second ? ceilf(r.y / unit) : 0;
         /* It belongs into the corner. */
         if (is_wide[s.Lower] && (s.Kind == shapes::BUTTONS || s.Kind == shapes::PEN)) r.x -= columns * unit;
-        if (s.Kind == shapes::BUTTON) {
+        if (s.Kind == shapes::BUTTON || s.Kind == shapes::FEATHER) {
             if (is_wide[s.Lower]) r.x += columns * unit;
             /* It stays at the upper edge. */
             if (drawing_second && second_world.w > 0) r.y = 0;
-            /* Fingers need some room around it. */
-            constexpr float ROOM = 8;
-            const float x = s.Place[0] - ROOM, y = s.Place[1] - ROOM;
-            menu_button = {r.x + x * unit, r.y + y * unit, (s.Place[2] + ROOM * 2) * unit, (s.Place[5] + ROOM * 2) * unit};
+            const float to_button = s.Kind == shapes::FEATHER ? FEATHER : 0;
+            const float x = s.Place[0] + to_button - BETWEEN, y = s.Place[1] - ROOM;
+            menu_button = {r.x + x * unit, r.y + y * unit, (s.Place[2] + BETWEEN + ROOM) * unit, (s.Place[5] + ROOM * 2) * unit};
         }
         /* Its middle is half a pixel beside that of the disc below it. The game's own pixels hide that. */
         if (s.Kind == shapes::WHEEL) {
@@ -1641,6 +1800,18 @@ void draw_letters(const Rect rects[2], const bool is_wide[2], int w, int h, size
     corners.clear();
     for (size_t number = from; number < to; number++) {
         const Letter &l = drawn->letters[number];
+        if (l.box[1] <= l.box[0] || rects[l.lower].w <= 0 || l.top >= l.bottom) continue;
+        const Rect r = own(rects[l.lower], is_wide[l.lower]);
+        const float unit = r.h / HEIGHT, x0 = std::max(l.x + l.box[0], 0), x1 = std::min(l.x + l.box[1], WIDTH);
+        for (int i : {0, 1, 2, 2, 1, 3}) {
+            const float x = i & 1 ? x1 : x0, y = i & 2 ? l.bottom : l.top, seen = l.from < 0 ? x : l.box_at[i & 1];
+            const float corner[] = {(r.x + (seen + l.move_x) * unit) / w * 2 - 1, 1 - (r.y + (y + l.move_y) * unit) / h * 2, 0, 0,
+                                    x + columns, y, float(l.lower), x0 + columns + 0.5f, l.top + 0.5f, float(l.layer), -1};
+            corners.insert(corners.end(), std::begin(corner), std::end(corner));
+        }
+    }
+    for (size_t number = from; number < to; number++) {
+        const Letter &l = drawn->letters[number];
         if (rects[l.lower].w <= 0) continue;
         const Rect r = own(rects[l.lower], is_wide[l.lower]);
         const float unit = r.h / HEIGHT, there = l.there, rise = (1 - there) * 1.5f + l.move_y;
@@ -1659,9 +1830,12 @@ void draw_letters(const Rect rects[2], const bool is_wide[2], int w, int h, size
         const float own_right = std::max(own_left, std::min(l.x + g.first + g.columns, WIDTH + columns) + columns - 0.5f);
         for (int i : {0, 1, 2, 2, 1, 3}) {
             float x = i & 1 ? x1 : x0, y = i & 2 ? y1 : y0;
-            const float corner[] = {(r.x + (x + l.move_x) * unit) / w * 2 - 1, 1 - (r.y + (y + rise) * unit) / h * 2,
+            const float pen = l.x + l.shift, seen = pen + (x - pen) * l.narrow, ink = l.from + columns + 0.5f;
+            const bool typed = l.from >= 0;
+            const float corner[] = {(r.x + (seen + l.move_x) * unit) / w * 2 - 1, 1 - (r.y + (y + rise) * unit) / h * 2,
                                     (cell_x + x) / (16 * CELL), (cell_y + y) / (font_rows * CELL),
-                                    x + columns, y, float(l.lower), own_left, own_right, float(l.layer), there};
+                                    typed ? ink : x + columns, y, float(l.lower), typed ? ink : own_left, typed ? ink : own_right,
+                                    typed && !l.covered ? -1.f : float(l.layer), there};
             corners.insert(corners.end(), std::begin(corner), std::end(corner));
         }
     }
@@ -1734,6 +1908,31 @@ void draw_circles(const Rect rects[2], const bool is_wide[2], int w, int h, cons
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glDisable(GL_BLEND);
     }
+}
+
+/* Where the lower screen is, or in the corner of the display if it is the only one there. */
+void draw_taxi(const Rect rects[2], int w, int h) {
+    if (taxi_light <= 0) return;
+    Rect r = {0, 0, float(w), float(h)};
+    if (!drawing_second && !merged && rects[UPPER].w > 0) {
+        /* On the other display. */
+        if (rects[LOWER].w <= 0) return;
+        r = rects[LOWER];
+    }
+    /* The game's picture is no wider than 16:9. In one of 1920 x 1080 the car takes 180 x 180. */
+    const float wide = std::min(r.w, r.h * 16 / 9), scale = std::min(wide / 1920, r.h / 1080), unit = 180 * scale / TAXI_WIDTH;
+    const float right = r.x + (r.w + wide) / 2 - TAXI_AWAY * scale + (1.3f - TAXI_WIDTH / 2) * unit;
+    const float bottom = r.y + r.h - TAXI_AWAY * scale + 0.06f * unit;
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(taxi_program);
+    glUniform4f(taxi_place_at, (right - 3.9f * unit) / w * 2 - 1, 1 - (bottom - 1.55f * unit) / h * 2, right / w * 2 - 1, 1 - bottom / h * 2);
+    glUniform1f(taxi_time_at, taxi_age / 60.f);
+    glUniform1f(taxi_light_at, taxi_light);
+    glUniform1f(taxi_dot_at, 1 / unit);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisable(GL_BLEND);
 }
 
 void draw_display(GLuint texture, int size, const Rect rects[2], const bool is_wide[2], int w, int h, const Rect *second = nullptr) {
@@ -1862,11 +2061,12 @@ void draw_second(GLuint texture, int size) {
         const bool never[2] = {};
         drawing_second = true;
         draw_display(texture, size, rects, never, second_width, second_height, &whole);
-        drawing_second = false;
         if (unseen) {
             glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
         }
+        if (layout == DUAL) draw_taxi(rects, second_width, second_height);
+        drawing_second = false;
         eglSwapBuffers(display, second_surface);
     }
     eglMakeCurrent(display, draw, read, context);
@@ -1901,13 +2101,34 @@ void tell_app(int w, int h) {
 /* Where the game has its button for the menu. */
 constexpr Point BUTTON{243, 7};
 
-void hold_stylus(const Rect &r, float x, float y) {
+/* The lines of the menu's page that have the designs. */
+constexpr int DESIGNS_TOP = 104, DESIGNS_BOTTOM = 184;
+/* The middle of the first one in each of the two rows, and how far it is to the next. */
+constexpr Point DESIGN[] = {{40, 124}, {56, 164}};
+constexpr int NEXT_DESIGN = 56;
+/* Above this line is only the pattern and the tabs, on which nothing can be put. */
+constexpr int PAGE_TOP = 16;
+/* Of all the pattern the game only takes the lower left corner of the DS's screen for it. */
+constexpr Point DROP{6, 187};
+
+/* Whether the pattern is to be seen there on the DS's screen: around the page, which has round corners, and its tabs. */
+bool beside_page(float x, float y) {
+    constexpr float LEFT = 1, TOP = PAGE_TOP, RIGHT = 255, BOTTOM = 190, ROUND = 24, TABS = 50;
+    if (y < TOP) return x < TABS;
+    const float across = std::max({LEFT + ROUND - x, x - (RIGHT - ROUND), 0.f}), down = std::max({TOP + ROUND - y, y - (BOTTOM - ROUND), 0.f});
+    return across * across + down * down > ROUND * ROUND;
+}
+
+/* goes_on: the picture does so there, beside the DS's own. */
+void hold_stylus(const Rect &r, float x, float y, bool goes_on) {
     if (on_button) {
         finger_at = BUTTON;
         return;
     }
-    finger_at = {std::clamp(int((x - r.x) * WIDTH / r.w), 0, WIDTH - 1),
-                 std::clamp(int((y - r.y) * HEIGHT / r.h), 0, HEIGHT - 1)};
+    const float across = (x - r.x) * WIDTH / r.w, down = (y - r.y) * HEIGHT / r.h;
+    const bool inside = across >= 0 && across < WIDTH && down >= 0 && down < HEIGHT;
+    on_pattern = inside ? beside_page(across, down) : goes_on;
+    finger_at = {std::clamp(int(on_world ? across : typing::column(across, down)), 0, WIDTH - 1), std::clamp(int(down), 0, HEIGHT - 1)};
 }
 
 /* Whether there is something in front of the world on the lower screen, like a bubble or a button. */
@@ -1919,27 +2140,76 @@ bool in_front(float x, float y) {
     return false;
 }
 
+void lift() {
+    finger_down = finger_lifted = false;
+    finger_away = keyboard ? KEY_FRAMES : 0;
+}
+
 void move_finger(bool second, int id, bool down, float x, float y) {
     if (second) id += 100;
     std::lock_guard<std::mutex> hold(lock);
     const Rect *rects = second ? second_places : places;
+    const bool goes_on = !second && wide[LOWER] && limits[LOWER].has(x, y);
+    const Rect &button = second ? second_button : button_place;
+    if (down && active_finger < 0 && !keyboard && button.w > 0) {
+        const float unit = button.h / (16 + ROOM * 2), wide_as = (FEATHER + ROOM) * unit;
+        static_assert(FEATHER > 24);
+        if (Rect{button.x - wide_as, button.y, wide_as, button.h}.has(x, y)) {
+            if (!std::exchange(feather_finger, true)) save_wanted = true;
+            return;
+        }
+    }
+    if (!down) feather_finger = false;
     if (id == active_finger) {
-        if (down) hold_stylus(on_world ? own(second_world, columns > 0) : own(rects[LOWER], !second && wide[LOWER]), x, y);
+        if (!keys_waiting.empty()) {
+            if (down) return;
+            active_finger = -1;
+            key_held = false;
+            return;
+        }
+        if (down) hold_stylus(on_world ? own(second_world, columns > 0) : own(rects[LOWER], !second && wide[LOWER]), x, y, goes_on);
         else {
             active_finger = -1;
-            if (finger_seen >= TAP_FRAMES) finger_down = false;
+            pattern_frames = -1;
+            if (on_design && designs && (on_pattern || finger_at.y < PAGE_TOP)) {
+                /* The last of its way. */
+                finger_at = DROP;
+                finger_seen = 0;
+                finger_least = DROP_FRAMES;
+            }
+            on_design = false;
+            if (finger_seen >= finger_least) lift();
             else finger_lifted = true;
         }
-    } else if (down && active_finger < 0 && (rects[LOWER].has(x, y) || (second && (second_world.has(x, y) || second_button.has(x, y)))) &&
+    } else if (down && (active_finger < 0 || keyboard) && (rects[LOWER].has(x, y) || (menu && goes_on) || (second && (second_world.has(x, y) || second_button.has(x, y)))) &&
                (second || limits[LOWER].has(x, y))) {
         active_finger = id;
         const Rect &r = rects[LOWER];
+        if (keyboard && (finger_down || finger_away > 0 || !keys_waiting.empty())) {
+            const Point last = finger_at;
+            hold_stylus(own(r, !second && wide[LOWER]), x, y, goes_on);
+            keys_waiting.push_back(finger_at);
+            finger_at = last;
+            key_held = finger_lifted = true;
+            return;
+        }
         on_world = second && second_world.w > 0 && !in_front((x - r.x) * WIDTH / r.w, (y - r.y) * HEIGHT / r.h);
         on_button = (second ? second_button : button_place).has(x, y);
         finger_down = true;
         finger_seen = 0;
+        finger_least = keyboard ? KEY_FRAMES : TAP_FRAMES;
+        finger_rests = 0;
         finger_lifted = false;
-        hold_stylus(on_world ? own(second_world, columns > 0) : own(rects[LOWER], !second && wide[LOWER]), x, y);
+        hold_stylus(on_world ? own(second_world, columns > 0) : own(rects[LOWER], !second && wide[LOWER]), x, y, goes_on);
+        on_design = designs && !on_world && !on_button && !on_pattern && finger_at.y >= DESIGNS_TOP && finger_at.y < DESIGNS_BOTTOM;
+        if (on_design) {
+            /* The one that is next to the finger. */
+            const Point &row = DESIGN[finger_at.y >= (DESIGNS_TOP + DESIGNS_BOTTOM) / 2];
+            finger_first = {row.x + std::clamp((finger_at.x - row.x + NEXT_DESIGN / 2) / NEXT_DESIGN, 0, 3) * NEXT_DESIGN, row.y};
+            finger_rests = REST_FRAMES;
+        }
+        pattern_frames = menu && !on_world && !on_button && on_pattern ? 0 : -1;
+        if (!pattern_frames) finger_down = false; /* there is nothing for the stylus */
     }
 }
 }
@@ -2057,6 +2327,11 @@ bool start(const char *home) {
     circle_program = compile(CIRCLE);
     circle_place_at = glGetUniformLocation(circle_program, "place");
     circle_at = glGetUniformLocation(circle_program, "circle");
+    taxi_program = compile(TAXI);
+    taxi_place_at = glGetUniformLocation(taxi_program, "place");
+    taxi_time_at = glGetUniformLocation(taxi_program, "time");
+    taxi_light_at = glGetUniformLocation(taxi_program, "light");
+    taxi_dot_at = glGetUniformLocation(taxi_program, "dot_size");
     sky_program = compile(SKY);
     sky_place_at = glGetUniformLocation(sky_program, "place");
     sky_light_at = glGetUniformLocation(sky_program, "light");
@@ -2136,6 +2411,16 @@ int corner_columns() {
     return columns;
 }
 
+void draw_loading(int width, int height) {
+    if (second_display() && layout == DUAL) return;
+    static const Rect none[2];
+    taxi_light = std::min(taxi_light + TAXI_COMES, 1.f);
+    taxi_age++;
+    glBindVertexArray(vertex_array);
+    glViewport(0, 0, width, height);
+    draw_taxi(none, width, height);
+}
+
 bool lower_alone() { return world == LOWER && !upper_visible && started && !merged; }
 
 int margin(int width, int height) {
@@ -2161,12 +2446,21 @@ void draw(const Pictures &now_shown, int size, int margin, const Shown &now, con
         text = std::move(text_now);
         flow.update(text.letters);
         glide.update(text);
+        keyboard = typing::lay_out(text);
+        if (keyboard)
+            for (Letter &l : text.letters) l.there = 1;
         if (!arts[SPLASH].texture) title.splash = -1;
         shown_width = width;
         update_split(width, height);
         arrange(width, height, places);
         upper_visible = places[UPPER].w > 0 && !merged;
     }
+    if (title_now.splash >= 0) welcoming = true;
+    else if (welcoming || now.world >= 0) welcomed = true;
+    const auto &circle = text.circles[LOWER];
+    black_for = welcomed && (unseen || now.loading || (circle.There && circle.Radius <= 0)) ? black_for + 1 : 0;
+    taxi_light = std::clamp(taxi_light + (black_for > TAXI_WAITS ? TAXI_COMES : -TAXI_GOES), 0.f, 1.f);
+    taxi_age = taxi_light > 0 ? taxi_age + 1 : 0;
     world_size = size;
     int highest = height;
 #ifdef __ANDROID__
@@ -2198,6 +2492,7 @@ void draw(const Pictures &now_shown, int size, int margin, const Shown &now, con
     draw_second(texture, size);
 #endif
     draw_display(texture, size, places, wide, width, height);
+    draw_taxi(places, width, height);
     /* The next picture is drawn into some of them. */
     for (int i = 5; i >= 0; i--) {
         glActiveTexture(GL_TEXTURE0 + i);
@@ -2213,12 +2508,50 @@ void next_layout() {
     save_settings();
 }
 
+void show_menu(bool now, bool its_designs) {
+    std::lock_guard<std::mutex> hold(lock);
+    menu = now;
+    designs = its_designs;
+}
+
+bool pattern_held() {
+    std::lock_guard<std::mutex> hold(lock);
+    if (pattern_frames < 0) return false;
+    if (!menu || !on_pattern) {
+        pattern_frames = -1;
+        return false;
+    }
+    return ++pattern_frames == HOLD_FRAMES;
+}
+
+bool save_pressed() {
+    std::lock_guard<std::mutex> hold(lock);
+    return std::exchange(save_wanted, false);
+}
+
 bool touching(Point &at) {
     std::lock_guard<std::mutex> hold(lock);
-    if (!finger_down) return false;
+    if (!finger_down) {
+        if (finger_away > 0) finger_away--;
+        else if (!keys_waiting.empty()) {
+            finger_at = keys_waiting.front();
+            keys_waiting.erase(keys_waiting.begin());
+            on_world = on_button = on_design = false;
+            finger_down = true;
+            finger_seen = finger_rests = 0;
+            finger_least = KEY_FRAMES;
+            finger_lifted = !keys_waiting.empty() || !key_held;
+        }
+        if (!finger_down) return false;
+    }
+    if (finger_rests > 0) {
+        finger_rests--;
+        at = finger_first;
+        return true;
+    }
     at = finger_at;
-    if (finger_seen < TAP_FRAMES) finger_seen++;
-    if (finger_lifted && finger_seen >= TAP_FRAMES) finger_down = finger_lifted = false;
+    if (finger_seen < finger_least) finger_seen++;
+    if (finger_lifted && finger_seen >= finger_least) lift();
     return true;
 }
 
