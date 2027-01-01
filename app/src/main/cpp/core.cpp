@@ -27,6 +27,7 @@
 static JavaVM* vm = nullptr;
 static jobject activity = nullptr;
 static jmethodID frameMethod = nullptr, audioMethod = nullptr, audioFormatMethod = nullptr,
+                 audioRateMethod = nullptr,
                  savedMethod = nullptr, geometryMethod = nullptr, stateMethod = nullptr,
                  rumbleMethod = nullptr;
 // Reused for every frame and every audio batch, so the core thread allocates nothing per frame.
@@ -219,6 +220,8 @@ static JNIEnv* coreEnv = nullptr;  // the core thread's, for packets sent during
 // is where the core writes save files of its own.
 static std::string workDir, systemDir, saveDir;
 static std::atomic<double> targetFps{60.0};
+// A sample rate the core changed to while running, until the sound after it is played; or 0.
+static std::atomic<int> newSampleRate{0};
 static unsigned pixelFormat = RETRO_PIXEL_FORMAT_0RGB1555;
 static void* handle = nullptr;
 static retro_memory_map memoryMap{};
@@ -324,6 +327,8 @@ static bool environment(unsigned command, void* data) {
     case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
       auto* info = static_cast<const retro_system_av_info*>(data);
       if (info->timing.fps > 1) targetFps = info->timing.fps;
+      // N64 games choose their rate only once they run; until then the core names a usual one.
+      if (info->timing.sample_rate > 8000) newSampleRate = (int)(info->timing.sample_rate + .5);
       notifyGeometry(info->geometry);
       return true;
     }
@@ -474,6 +479,10 @@ static size_t audioBatch(const int16_t* data, size_t frames) {
  */
 static bool flushAudio(JNIEnv* env) {
   if (pendingAudio.empty() || !activity) return false;
+  if (int rate = newSampleRate.exchange(0)) {
+    env->CallVoidMethod(activity, audioRateMethod, (jint)rate);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
   jsize count = (jsize)pendingAudio.size();
   if (count > audioCapacity) {
     if (audioArray) env->DeleteGlobalRef(audioArray);
@@ -810,6 +819,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
   env->ReleaseStringUTFChars(workPath, wp);
   env->ReleaseStringUTFChars(savePath, sp);
   targetFps = 60.0;
+  newSampleRate = 0;
   pointerDown = false;
   vm = nullptr;
   env->GetJavaVM(&vm);
@@ -839,6 +849,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_emugo_frontend_CoreActivity_native
   for (auto& motor : rumble) motor = 0;
   rumbleChanged = false;
   audioFormatMethod = env->GetMethodID(cls, "onAudioFormat", "(I)V");
+  audioRateMethod = env->GetMethodID(cls, "onAudioRate", "(I)V");
   savedMethod = env->GetMethodID(cls, "onSaveWritten", "()V");
   geometryMethod = env->GetMethodID(cls, "onGeometry", "(F)V");
   stateMethod = env->GetMethodID(cls, "onStateWritten", "()V");

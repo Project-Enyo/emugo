@@ -901,6 +901,7 @@ public final class CoreActivity extends Activity {
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
+    audioRate = sampleRate;
     audioWritten = 0;
     audioTarget = audioBase = Math.max(sampleRate / 20, 256);
     audio.setBufferSizeInFrames(audioTarget);
@@ -908,6 +909,32 @@ public final class CoreActivity extends Activity {
     android.util.Log.i("EmuGo-audio", sampleRate + " Hz, buffer " + audio.getBufferSizeInFrames()
         + " of " + audio.getBufferCapacityInFrames() + " frames");
     if (!paused) audio.play();
+  }
+  /**
+   * Core thread: the game changed its sample rate. Played at the old one it would be too high or
+   * too low, and too fast or too slow, as the sound paces the game. The track goes on without a
+   * gap, and its buffer keeps its length in time.
+   */
+  void onAudioRate(int sampleRate) {
+    AudioTrack a = audio;
+    int before = audioRate;
+    if (a == null || sampleRate == before) return;
+    if (a.setPlaybackRate(sampleRate) != AudioTrack.SUCCESS) {
+      android.util.Log.w("EmuGo-audio", "cannot change to " + sampleRate + " Hz, new track");
+      alignFrames = recentCount = 0;
+      onAudioFormat(sampleRate);
+      a.release();
+      return;
+    }
+    audioRate = sampleRate;
+    audioBase = Math.max(sampleRate / 20, 256);
+    alignFrames = (int) ((long) alignFrames * sampleRate / before);
+    int result = a.setBufferSizeInFrames(
+        Math.max(audioBase, (int) ((long) audioTarget * sampleRate / before)));
+    if (result > 0) audioTarget = result;
+    recentCount = 0;
+    android.util.Log.i("EmuGo-audio", "now " + sampleRate + " Hz instead of " + before
+        + ", buffer " + audioTarget + " frames");
   }
   /**
    * Starts or stops the play-time clock to match the game: running, unpaused and in front. A
@@ -955,6 +982,8 @@ public final class CoreActivity extends Activity {
    * paused, closing), so the host falls back to its timer.
    */
   private int audioTarget, audioBase, audioUnderruns;
+  /** The rate the sound plays at now; the track may have been made for another. */
+  private int audioRate;
   private long audioWritten, lastLatencyLog;
   private volatile int myLatencyMs = -1, peerLatencyMs = -1;
 
@@ -984,7 +1013,7 @@ public final class CoreActivity extends Activity {
   void onSoundDelay(int ms) {
     AudioTrack a = audio;
     if (a == null || paused || ms == 0) return;
-    int rate = a.getSampleRate();
+    int rate = audioRate;
     if (ms < 0) {
       // Heard later than the other one: give back silence added before. The buffer shrinks;
       // what is queued plays out and the game then writes that much later relative to it.
@@ -1040,7 +1069,7 @@ public final class CoreActivity extends Activity {
     if (now - lastLatencyLog < (net != null ? 2_000_000_000L : 5_000_000_000L)) return;
     lastLatencyLog = now;
     if (!a.getTimestamp(audioStamp)) return;
-    int rate = Math.max(1, a.getSampleRate());
+    int rate = Math.max(1, audioRate);
     // The timestamp is a little old; the frames played since then are not still waiting.
     long played = audioStamp.framePosition + (now - audioStamp.nanoTime) * rate / 1_000_000_000L;
     long late = (audioWritten - played) * 1000 / rate;
@@ -3543,6 +3572,16 @@ public final class CoreActivity extends Activity {
     Bitmap snapshot() {
       synchronized (drawLock) {
         if (bitmap == null || getWidth() == 0 || getHeight() == 0) return null;
+        if (crt && crtFilter.needsGpu()) {
+          // A picture remembers that it needs the GPU, which a canvas on a bitmap refuses.
+          Picture recording = new Picture();
+          Canvas canvas = recording.beginRecording(getWidth(), getHeight());
+          canvas.drawColor(0xff000000);
+          drawFrame(canvas, getWidth(), getHeight(), false);
+          recording.endRecording();
+          return Bitmap.createBitmap(
+              recording, getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+        }
         Bitmap shot = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(shot);
         canvas.drawColor(0xff000000);
@@ -3572,16 +3611,6 @@ public final class CoreActivity extends Activity {
       lcdBlend = gameBoy
           ? library.get("gbLcd", true) : gameBoyColor && library.get("gbcLcd", true);
       filter = gameBoy
-        if (crt && crtFilter.needsGpu()) {
-          // A picture remembers that it needs the GPU, which a canvas on a bitmap refuses.
-          Picture recording = new Picture();
-          Canvas canvas = recording.beginRecording(getWidth(), getHeight());
-          canvas.drawColor(0xff000000);
-          drawFrame(canvas, getWidth(), getHeight(), false);
-          recording.endRecording();
-          return Bitmap.createBitmap(
-              recording, getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
-        }
           ? library.get("gbDotMatrix", true)
           : gameBoyColor && library.get("gbcScreenFilter", true);
       green = gameBoy && library.get("gbGreen", true);
