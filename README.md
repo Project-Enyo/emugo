@@ -164,7 +164,7 @@ While playing a built-in game, Start + Select opens the game menu. The shortcut 
 
 **Screenshots** are taken from the pause menu and collected in an album on the Home screen. From the viewer you can delete or share them.
 
-The Game Boy and Game Boy Color can use a green palette, a dot-matrix or LCD overlay, and frame blending, all under Settings > Emulation > Display modes. Consoles that were played on a television, such as the NES, SNES, Genesis, N64 and PlayStation, and arcade games get a CRT filter with scanlines, a colour grille and glow. On the consoles it also lets colours bleed like a television did, so dithering turns into the shades and transparency it was drawn for. It can be turned off in the same place. Every system except the Game Boy and Game Boy Color scales to the largest picture that keeps its aspect ratio.
+The Game Boy and Game Boy Color can use a green palette, a dot-matrix or LCD overlay, and frame blending, all under Settings > Emulation > Display modes. Consoles that were played on a television, such as the NES, SNES, Genesis, N64 and PlayStation, and arcade games get a CRT filter that looks like the glass of a real tube: scanlines that swell with brightness, red, green and blue phosphor stripes, coloured fringes and glow (simpler before Android 13). On the consoles it also lets colours bleed like a television did, so dithering turns into the shades and transparency it was drawn for. It can be turned off in the same place. Every system except the Game Boy and Game Boy Color scales to the largest picture that keeps its aspect ratio.
 
 Interface sounds are short tones synthesized by the app itself, plus a recorded camera shutter and trash sound; Settings > System > Sounds turns them off.
 

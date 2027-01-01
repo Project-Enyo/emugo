@@ -11,6 +11,8 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.Shader;
+import android.os.Build;
+import android.util.Log;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -18,10 +20,10 @@ import java.util.Set;
 /**
  * The look of a tube television for consoles that were played on one. The picture first goes
  * through the television's signal ({@link TvSignal}: bleeding colours, melting dithering; arcade
- * machines had their screen wired directly and skip it). Then come scanlines, a faint red, green
- * and blue grille, and the glow of bright areas, which fills the gaps between their lines. Like
- * the Game Boy overlays it needs no OpenGL: a strip three pixels wide repeats across the picture
- * and is multiplied onto it, and the glow is a small blurred copy added on top.
+ * machines had their screen wired directly and skip it). Then {@link CrtShader} draws the tube
+ * itself. Before Android 13 there are no shaders for a canvas, and a simpler look stands in: a
+ * strip three pixels wide with scanlines and a faint grille repeats across the picture and is
+ * multiplied onto it, and the glow, a small blurred copy, is added on top.
  */
 final class CrtFilter {
   static final String SETTING = "crtFilter";
@@ -35,8 +37,8 @@ final class CrtFilter {
   private static final double LINE_DEPTH = .36, GRILLE_DEPTH = .14;
   /** Makes up for most of the light the lines and the grille take. */
   private static final float GAIN = 1.15f;
-  /** The glow is made from blocks of this many pixels; its strength is out of 255. */
-  private static final int BLOCK = 4, GLOW = 44;
+  /** The glow is this many blocks wide and high; its strength is out of 255. */
+  private static final int GLOW_COLUMNS = 80, GLOW_ROWS = 60, GLOW = 44;
 
   private final Paint picture = new Paint(Paint.FILTER_BITMAP_FLAG);
   private final Paint overlay = new Paint();
@@ -46,11 +48,17 @@ final class CrtFilter {
   /** null for arcade machines. */
   private final TvSignal signal;
   private final Paint glowPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-  private Bitmap glow;
-  private int[] blocks = new int[0], blurred = blocks;
+  /** null before Android 13. */
+  private final CrtShader shaderLook;
+  /** Used in turn, as the GPU may still be reading the ones before. */
+  private final Bitmap[] frames = new Bitmap[3], glows = new Bitmap[3];
+  private int turn;
+  private final int[] light = new int[3 * GLOW_COLUMNS * GLOW_ROWS], rowsDone = light.clone();
+  private final int[] glowPixels = new int[GLOW_COLUMNS * GLOW_ROWS];
 
   CrtFilter(String system) {
     signal = WIRED.contains(system) ? null : new TvSignal();
+    shaderLook = createShader(signal == null);
     glowPaint.setAlpha(GLOW);
     glowPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.ADD));
     ColorMatrix gain = new ColorMatrix();
@@ -64,69 +72,99 @@ final class CrtFilter {
     return SYSTEMS.contains(system);
   }
 
-  /** A new frame, changed in place: the signal, and the glow that goes with it. */
-  void process(int[] pixels, int w, int h) {
+  private static CrtShader createShader(boolean wired) {
+    if (Build.VERSION.SDK_INT < 33) return null;
+    try {
+      return new CrtShader(wired);
+    } catch (RuntimeException e) {
+      Log.w("EmuGo", "No CRT shader on this device", e);
+      return null;
+    }
+  }
+
+  /** Whether {@link #draw} needs a canvas that the GPU draws. */
+  boolean needsGpu() {
+    return shaderLook != null;
+  }
+
+  /** The bitmap to draw for a new frame, whose pixels are changed in place. */
+  Bitmap frame(int[] pixels, int w, int h) {
     if (signal != null) signal.apply(pixels, w, h);
-    int columns = w / BLOCK, rows = h / BLOCK;
-    if (columns < 3 || rows < 3) {
-      glow = null;
-      return;
-    }
-    int n = columns * rows;
-    if (blocks.length != n) {
-      blocks = new int[n];
-      blurred = new int[n];
-    }
-    for (int row = 0; row < rows; row++)
-      for (int column = 0; column < columns; column++) {
+    turn = (turn + 1) % frames.length;
+    frames[turn] = sized(frames[turn], w, h);
+    frames[turn].setPixels(pixels, 0, w, 0, 0, w, h);
+    makeGlow(pixels, w, h);
+    glows[turn] = sized(glows[turn], GLOW_COLUMNS, GLOW_ROWS);
+    glows[turn].setPixels(glowPixels, 0, GLOW_COLUMNS, 0, 0, GLOW_COLUMNS, GLOW_ROWS);
+    return frames[turn];
+  }
+
+  private static Bitmap sized(Bitmap old, int w, int h) {
+    return old != null && old.getWidth() == w && old.getHeight() == h
+        ? old : Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+  }
+
+  private void makeGlow(int[] pixels, int w, int h) {
+    for (int row = 0, out = 0; row < GLOW_ROWS; row++) {
+      int top = row * h / GLOW_ROWS, bottom = Math.max(top + 1, (row + 1) * h / GLOW_ROWS);
+      for (int column = 0; column < GLOW_COLUMNS; column++, out += 3) {
+        int left = column * w / GLOW_COLUMNS;
+        int right = Math.max(left + 1, (column + 1) * w / GLOW_COLUMNS);
         int r = 0, g = 0, b = 0;
-        for (int y = 0; y < BLOCK; y++) {
-          int at = (row * h / rows + y) * w + column * w / columns;
-          for (int x = 0; x < BLOCK; x++) {
-            int color = pixels[at + x];
+        for (int y = top; y < bottom; y++)
+          for (int x = left; x < right; x++) {
+            int color = pixels[y * w + x];
             r += color >> 16 & 255;
             g += color >> 8 & 255;
             b += color & 255;
           }
-        }
         // Squared, so dark and middle tones hardly glow.
-        int area = BLOCK * BLOCK;
+        int area = (bottom - top) * (right - left);
         r /= area;
         g /= area;
         b /= area;
-        blocks[row * columns + column] = r * r / 255 << 16 | g * g / 255 << 8 | b * b / 255;
-      }
-    for (int row = 0; row < rows; row++) {
-      int above = Math.max(0, row - 1) * columns, here = row * columns;
-      int below = Math.min(rows - 1, row + 1) * columns;
-      for (int column = 0; column < columns; column++) {
-        int left = Math.max(0, column - 1), right = Math.min(columns - 1, column + 1);
-        int a = blocks[above + left], b = blocks[above + column], c = blocks[above + right];
-        int d = blocks[here + left], e = blocks[here + column], f = blocks[here + right];
-        int g = blocks[below + left], i = blocks[below + column], j = blocks[below + right];
-        // Red with blue, then green: the sums of sixteen bytes stay clear of each other.
-        int redBlue = mean(a & 0xff00ff, b & 0xff00ff, c & 0xff00ff, d & 0xff00ff, e & 0xff00ff,
-            f & 0xff00ff, g & 0xff00ff, i & 0xff00ff, j & 0xff00ff) & 0xff00ff;
-        int green = mean(a & 0xff00, b & 0xff00, c & 0xff00, d & 0xff00, e & 0xff00, f & 0xff00,
-            g & 0xff00, i & 0xff00, j & 0xff00) & 0xff00;
-        blurred[here + column] = 0xff000000 | redBlue | green;
+        light[out] = r * r;
+        light[out + 1] = g * g;
+        light[out + 2] = b * b;
       }
     }
-    if (glow == null || glow.getWidth() != columns || glow.getHeight() != rows)
-      glow = Bitmap.createBitmap(columns, rows, Bitmap.Config.ARGB_8888);
-    glow.setPixels(blurred, 0, columns, 0, 0, columns, rows);
+    blur(light, rowsDone, 3, GLOW_COLUMNS, 3 * GLOW_COLUMNS, GLOW_ROWS);
+    blur(rowsDone, light, 3 * GLOW_COLUMNS, GLOW_ROWS, 3, GLOW_COLUMNS);
+    for (int i = 0, in = 0; i < glowPixels.length; i++, in += 3)
+      glowPixels[i] = 0xff000000 | glowValue(light[in]) << 16 | glowValue(light[in + 1]) << 8
+          | glowValue(light[in + 2]);
   }
 
-  private static int mean(
-      int a, int b, int c, int d, int e, int f, int g, int i, int j) {
-    return a + c + g + j + 2 * (b + d + f + i) + 4 * e >>> 4;
+  /** The shader squares the value again: 8 bits of light alone would show steps in the dark. */
+  private int glowValue(int squared) {
+    return shaderLook != null ? (int) Math.round(Math.sqrt(squared)) : squared / 255;
   }
 
+  /** Spreads each of count values, step apart, over two neighbours to either side. */
+  private static void blur(int[] in, int[] out, int step, int count, int lineStep, int lines) {
+    for (int line = 0; line < lines; line++)
+      for (int i = 0; i < count; i++) {
+        int start = line * lineStep;
+        int a = start + Math.max(0, i - 2) * step, b = start + Math.max(0, i - 1) * step;
+        int c = start + i * step;
+        int d = start + Math.min(count - 1, i + 1) * step;
+        int e = start + Math.min(count - 1, i + 2) * step;
+        for (int k = 0; k < 3; k++)
+          out[c + k] = in[a + k] + in[e + k] + 4 * (in[b + k] + in[d + k]) + 6 * in[c + k] >> 4;
+      }
+  }
+
+  /** Draws a bitmap that came from {@link #frame}. */
   void draw(Canvas canvas, Bitmap frame, Rect target) {
-    canvas.drawBitmap(frame, null, target, picture);
-    if (target.isEmpty()) return;
+    Bitmap glow = glows[turn];
     // Interlaced and high-resolution pictures have two rows for each line of the television.
     int lines = frame.getHeight() >= 400 ? frame.getHeight() / 2 : frame.getHeight();
+    if (shaderLook != null && glow != null && !target.isEmpty()) {
+      shaderLook.draw(canvas, frame, glow, lines, target);
+      return;
+    }
+    canvas.drawBitmap(frame, null, target, picture);
+    if (target.isEmpty()) return;
     if (shader == null || stripHeight != target.height() || stripLines != lines)
       buildStrip(target.height(), lines);
     position.setTranslate(target.left, target.top);

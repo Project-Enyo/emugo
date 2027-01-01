@@ -3516,10 +3516,7 @@ public final class CoreActivity extends Activity {
         }
         synchronized (drawLock) {
           if (crtWidth > 0) {
-            crtFilter.process(crtPixels, crtWidth, crtHeight);
-            if (bitmap == null || bitmap.getWidth() != crtWidth || bitmap.getHeight() != crtHeight)
-              bitmap = Bitmap.createBitmap(crtWidth, crtHeight, Bitmap.Config.ARGB_8888);
-            bitmap.setPixels(crtPixels, 0, crtWidth, 0, 0, crtWidth, crtHeight);
+            bitmap = crtFilter.frame(crtPixels, crtWidth, crtHeight);
           }
           if (!surfaceReady || bitmap == null) continue;
           SurfaceHolder holder = getHolder();
@@ -3575,6 +3572,16 @@ public final class CoreActivity extends Activity {
       lcdBlend = gameBoy
           ? library.get("gbLcd", true) : gameBoyColor && library.get("gbcLcd", true);
       filter = gameBoy
+        if (crt && crtFilter.needsGpu()) {
+          // A picture remembers that it needs the GPU, which a canvas on a bitmap refuses.
+          Picture recording = new Picture();
+          Canvas canvas = recording.beginRecording(getWidth(), getHeight());
+          canvas.drawColor(0xff000000);
+          drawFrame(canvas, getWidth(), getHeight(), false);
+          recording.endRecording();
+          return Bitmap.createBitmap(
+              recording, getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+        }
           ? library.get("gbDotMatrix", true)
           : gameBoyColor && library.get("gbcScreenFilter", true);
       green = gameBoy && library.get("gbGreen", true);
