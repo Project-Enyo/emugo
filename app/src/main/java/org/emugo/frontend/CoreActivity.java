@@ -620,15 +620,8 @@ public final class CoreActivity extends Activity {
       text.writeTo(out);
     }
     siblings = library.children(parentFolder(uri));
-    // cue: FILE "Track 01.bin" BINARY. gdi: 1 0 4 2352 "track01.bin" 0 (first line is a count).
-    java.util.regex.Matcher m = lower.endsWith(".cue")
-        ? java.util.regex.Pattern.compile("(?im)^\\s*FILE\\s+(?:\"([^\"]+)\"|(\\S+))")
-              .matcher(text.toString("UTF-8"))
-        : java.util.regex.Pattern
-              .compile("(?m)^\\s*\\d+\\s+\\d+\\s+\\d+\\s+\\d+\\s+(?:\"([^\"]+)\"|(\\S+))")
-              .matcher(text.toString("UTF-8"));
-    while (m.find()) {
-      String track = new File(m.group(1) != null ? m.group(1) : m.group(2)).getName();
+    for (String named : Library.sheetTracks(name, text.toString("UTF-8"))) {
+      String track = new File(named).getName();
       Library.Item match = null;
       for (Library.Item item : siblings)
         if (item.name.equalsIgnoreCase(track)) match = item;

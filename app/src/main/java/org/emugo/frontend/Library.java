@@ -303,6 +303,8 @@ final class Library {
   private volatile Map<String, List<Item>> indexedFolders = new HashMap<>();
   private volatile boolean hasScanned;
   private final Map<String, List<Game>> gameCache = new HashMap<>();
+  /** Tells a scan that its titles were built with settings that changed meanwhile. */
+  private int settingsChanges;
   // "Legend of Zelda, The - A Link to the Past" -> "The Legend of Zelda - A Link to the Past"
   private static final Pattern TRAILING_ARTICLE = Pattern.compile(
       "^(.+?), (The|A|An|Der|Die|Das|Le|La|Les|L'|El|Los|Las|Il|Lo|Gli)(\\s*(?: - |: |~).*)?$",
@@ -372,6 +374,7 @@ final class Library {
     try {
       settings.put(key, value);
       synchronized (this) {
+        settingsChanges++;
         gameCache.clear();
       }
       local.edit().putString("settings", settings.toString()).apply();
@@ -718,6 +721,63 @@ final class Library {
     gameCache.put(system.folder, out);
     return out;
   }
+  // "Game (Track 01)", "Game - Track 2" or just "Track 03"; the group is the game's own name.
+  private static final Pattern DISC_TRACK =
+      Pattern.compile("^(.*?)[\\s_.(\\[-]*track[\\s_-]*\\d+[)\\]]*$");
+  /** Whether a .bin is a disc's data or one of its tracks, listed through its .cue instead. */
+  private static boolean belongsToCue(
+      Item bin, String stem, Set<String> names, Set<String> cueFolders) {
+    if (names.contains(stem + ".cue")) return true;
+    java.util.regex.Matcher track = DISC_TRACK.matcher(stem);
+    if (!track.matches()) return false;
+    // A bare "Track 01.bin" does not name its game: any .cue beside it is the one.
+    return track.group(1).isEmpty() ? cueFolders.contains(folderId(bin))
+                                    : names.contains(track.group(1) + ".cue");
+  }
+  // cue: FILE "Track 01.bin" BINARY. gdi: 1 0 4 2352 "track01.bin" 0 (first line is a count, which
+  // must not be read together with the line after it).
+  private static final Pattern CUE_TRACK =
+      Pattern.compile("(?im)^\\s*FILE\\s+(?:\"([^\"]+)\"|(\\S+))");
+  private static final Pattern GDI_TRACK = Pattern.compile(
+      "(?m)^[ \\t]*(?:\\d+[ \\t]+){4}(?:\"([^\"]+)\"|(\\S+))");
+  /** The files a .cue or .gdi names, as written there. */
+  static List<String> sheetTracks(String fileName, String text) {
+    boolean cue = fileName.toLowerCase(Locale.ROOT).endsWith(".cue");
+    java.util.regex.Matcher m = (cue ? CUE_TRACK : GDI_TRACK).matcher(text);
+    List<String> out = new ArrayList<>();
+    while (m.find()) out.add(m.group(1) != null ? m.group(1) : m.group(2));
+    return out;
+  }
+  private static final Set<String> DISC_IMAGES = new HashSet<>(
+      Arrays.asList("gdi", "cdi", "cue", "chd", "iso", "ccd", "mds", "cso", "pbp", "bin"));
+  // Names that say nothing about the game, such as "disc.gdi"; the group is the disc's number.
+  private static final Pattern GENERIC_DISC = Pattern.compile(
+      "(?:disc|disk|cd|gd|gdi|game|image|eboot)[\\s_-]*(\\d*)", Pattern.CASE_INSENSITIVE);
+  /**
+   * The name of a disc game: its file's, or its folder's when the file is just called "disc".
+   * A file directly in the system's folder keeps its own name.
+   */
+  private static String discName(SystemInfo system, Item item, String stem) {
+    java.util.regex.Matcher generic = GENERIC_DISC.matcher(stem);
+    if (!generic.matches()) return stem;
+    String number = generic.group(1);
+    String[] path = folderId(item).split("[/:]");
+    for (int index = path.length - 1; index > 0; index--) {
+      String folder = path[index];
+      if (folder.equalsIgnoreCase(system.folder)) return stem;
+      for (String alias : system.aliases)
+        if (folder.equalsIgnoreCase(alias)) return stem;
+      java.util.regex.Matcher inner = GENERIC_DISC.matcher(folder);
+      if (!inner.matches()) return number.isEmpty() ? folder : folder + " (Disc " + number + ")";
+      // "Game/Disc 2/disc.gdi"
+      if (number.isEmpty()) number = inner.group(1);
+    }
+    return stem;
+  }
+  private static String folderId(Item item) {
+    String id = DocumentsContract.getDocumentId(item.uri);
+    return id.substring(0, Math.max(0, id.lastIndexOf('/')));
+  }
   private List<Game> buildGames(SystemInfo system, List<Item> entries) {
     ArrayList<Game> out = new ArrayList<>();
     Set<String> extensions = new HashSet<>(Arrays.asList(system.extensions));
@@ -726,7 +786,12 @@ final class Library {
     boolean removeBrackets = get("removeBrackets", true);
     boolean fixArticles = get("fixArticles", true);
     Set<String> names = new HashSet<>();
-    for (Item item : entries) names.add(item.name.toLowerCase(Locale.ROOT));
+    Set<String> cueFolders = new HashSet<>();
+    for (Item item : entries) {
+      String name = item.name.toLowerCase(Locale.ROOT);
+      names.add(name);
+      if (name.endsWith(".cue")) cueFolders.add(folderId(item));
+    }
     for (Item i : entries) {
       int dot = i.name.lastIndexOf('.');
       if (dot < 0)
@@ -735,13 +800,15 @@ final class Library {
       if (!extensions.contains(ext) || system.hidden.contains(i.name.toLowerCase(Locale.ROOT)))
         continue;
       if (ext.equals("bin") && mergeCue
-          && names.contains(i.name.substring(0, dot).toLowerCase(Locale.ROOT) + ".cue"))
+          && belongsToCue(i, i.name.substring(0, dot).toLowerCase(Locale.ROOT), names, cueFolders))
         continue;
-      String title = hideExtensions ? i.name.substring(0, dot) : i.name;
+      String stem = DISC_IMAGES.contains(ext) ? discName(system, i, i.name.substring(0, dot))
+                                              : i.name.substring(0, dot);
+      String title = hideExtensions ? stem : stem + i.name.substring(dot);
       if (removeBrackets)
         title = BRACKET_METADATA.matcher(title).replaceAll("").trim();
       String display = fixArticles ? fixArticle(title) : title;
-      out.add(new Game(system, display, title, i.name.substring(0, dot), i.uri));
+      out.add(new Game(system, display, title, stem, i.uri));
     }
     out.sort((a, b) -> a.title.compareToIgnoreCase(b.title));
     return out;
@@ -768,6 +835,10 @@ final class Library {
             found.put(system.folder, scanFiles(scanningRoot, directory.uri));
         }
         if (scanningRoot.equals(root)) {
+          int changesBefore;
+          synchronized (this) {
+            changesBefore = settingsChanges;
+          }
           Map<String, List<Game>> readyGames = new HashMap<>();
           for (SystemInfo system : SYSTEMS) {
             List<Item> entries = found.get(system.folder);
@@ -777,7 +848,7 @@ final class Library {
           synchronized (this) {
             indexedFolders = found;
             gameCache.clear();
-            gameCache.putAll(readyGames);
+            if (settingsChanges == changesBefore) gameCache.putAll(readyGames);
             hasScanned = true;
           }
           new Handler(Looper.getMainLooper()).post(onComplete);

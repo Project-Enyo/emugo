@@ -1406,10 +1406,10 @@ public class MainActivity extends Activity {
       library.scanAsync(this::refreshIndexedScreen);
       PocketNotice.show(this, R.string.scanning_roms);
     });
-    toggle(R.string.hide_file_extensions, "hideExtensions", true);
-    toggle(R.string.merge_cue_and_bin, "mergeCue", true);
-    toggle(R.string.remove_brackets, "removeBrackets", true);
-    toggle(R.string.fix_title_articles, "fixArticles", true);
+    booleanOption(R.string.hide_file_extensions, "hideExtensions", true);
+    booleanOption(R.string.merge_cue_and_bin, "mergeCue", true);
+    booleanOption(R.string.remove_brackets, "removeBrackets", true);
+    booleanOption(R.string.fix_title_articles, "fixArticles", true);
     row(R.string.import_retroarch_saves, "", this::importSaves);
     row(R.string.scraper, "", this::scraperSettings);
   }
@@ -2378,7 +2378,7 @@ public class MainActivity extends Activity {
     // apps on it.
     DisplayManager displays = (DisplayManager) getSystemService(DISPLAY_SERVICE);
     if (DeviceDisplays.supportsSecondScreen(displays))
-      toggle(R.string.use_second_screen, "secondScreenMetadata", true);
+      booleanOption(R.string.use_second_screen, "secondScreenMetadata", true);
     booleanOption(R.string.notification_banners, "notificationBanners", true);
     row(R.string.hidden_apps, String.valueOf(AppMenu.hidden(this).size()), this::hiddenApps);
     row(R.string.set_as_default_launcher, "", this::requestHome);
@@ -2578,17 +2578,6 @@ public class MainActivity extends Activity {
   private String onOff(boolean on) {
     return getString(on ? R.string.on : R.string.off);
   }
-  private void toggle(int label, String key, boolean defaultValue) {
-    row(label, onOff(library.get(key, defaultValue)), () -> {
-      Screen destination = screen;
-      int previousScroll = scroll.getScrollY();
-      library.put(key, !library.get(key, defaultValue));
-      showScreen(destination);
-      restoreSelection(destination, false);
-      restoreScroll(previousScroll);
-      if (key.equals("secondScreenMetadata")) updateSecond();
-    });
-  }
   /** A setting with fixed values; the first value is the default. */
   private void choiceOption(int label, String key, String[] values, String[] labels) {
     String current = library.get(key, values[0]);
@@ -2625,6 +2614,7 @@ public class MainActivity extends Activity {
                 showScreen(destination);
                 restoreSelection(destination, false);
                 restoreScroll(previousScroll);
+                if (key.equals("secondScreenMetadata")) updateSecond();
               })
           .show();
     });

@@ -8,6 +8,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
+import android.provider.DocumentsContract;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -131,6 +134,11 @@ final class ExternalEmulators {
       intent.setComponent(new ComponentName(pkg, pkg + ".EmulationActivity"));
       intent.setAction(Intent.ACTION_MAIN);
       intent.putExtra("bootPath", game.uri.toString());
+    } else if (key.equals("flycast")) {
+      intent.setComponent(flycastActivity(activity, pkg));
+      // A Flycast left in the background would get a second activity on top of its first.
+      intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+      grantTracks(activity, pkg, game.uri);
     }
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
     intent.setClipData(ClipData.newUri(activity.getContentResolver(), "Game", game.uri));
@@ -154,6 +162,47 @@ final class ExternalEmulators {
       } else
         PocketNotice.show(
             activity, activity.getString(R.string.could_not_launch_x_x, name, e.getMessage()));
+    }
+  }
+
+  /**
+   * Flycast opens content URIs, but its filter only lists file ones, so the activity is named.
+   * MainActivity is an alias of it that carries the filter, for builds that don't export it.
+   */
+  private static ComponentName flycastActivity(Context context, String pkg) {
+    ComponentName activity = new ComponentName(pkg, "com.flycast.emulator.NativeGLActivity");
+    try {
+      if (context.getPackageManager().getActivityInfo(activity, 0).exported) return activity;
+    } catch (PackageManager.NameNotFoundException ignored) {
+    }
+    return new ComponentName(pkg, "com.flycast.emulator.MainActivity");
+  }
+
+  /**
+   * Lets the app read the tracks a .gdi or .cue names: it opens them through the same folder
+   * access as the sheet, which alone covers only the sheet.
+   */
+  private static void grantTracks(Context context, String pkg, Uri sheet) {
+    try {
+      String id = DocumentsContract.getDocumentId(sheet);
+      String lower = id.toLowerCase(Locale.ROOT);
+      int slash = id.lastIndexOf('/');
+      if (slash < 0 || !(lower.endsWith(".gdi") || lower.endsWith(".cue"))) return;
+      ByteArrayOutputStream text = new ByteArrayOutputStream();
+      try (InputStream in = context.getContentResolver().openInputStream(sheet)) {
+        if (in == null) return;
+        byte[] buffer = new byte[8192];
+        int count;
+        // A real sheet is a few KB.
+        while (text.size() < 65536 && (count = in.read(buffer)) > 0) text.write(buffer, 0, count);
+      }
+      for (String track : Library.sheetTracks(id, text.toString("UTF-8")))
+        context.grantUriPermission(pkg,
+            DocumentsContract.buildDocumentUriUsingTree(sheet, id.substring(0, slash + 1) + track),
+            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    } catch (Exception e) {
+      // The app may have been given the folder itself; it says so when it cannot read a track.
+      android.util.Log.w("EmuGo", "Cannot share the disc's tracks", e);
     }
   }
 
