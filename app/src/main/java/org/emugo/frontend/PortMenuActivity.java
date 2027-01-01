@@ -21,6 +21,8 @@ public class PortMenuActivity extends Activity {
   static final String EXTRA_ACTION = "org.emugo.port.ACTION";
   static final String EXTRA_PLAYER = "org.emugo.port.PLAYER";
   static final String EXTRA_PLAY_TOGETHER = "org.emugo.port.PLAY_TOGETHER";
+  /** What the player is about to be in the game: PortLink.HOST, GUEST, or ALONE if that is open. */
+  static final String EXTRA_ROLE = "org.emugo.port.ROLE";
   private static final String RESUME = "resume", SCREENSHOT = "screenshot", QUIT = "quit";
 
   // Looked up when the game starts, so the menu has its logo on the first frame.
@@ -35,6 +37,7 @@ public class PortMenuActivity extends Activity {
   private Dialog dialog;
   private Runnable back;
   private PortHosting hosting;
+  private PortJoining joining;
 
   static void prepareArtwork(Context context, Library.Game game) {
     if (artworkGame != null && artworkGame.saveStem.equals(game.saveStem)) return;
@@ -102,9 +105,15 @@ public class PortMenuActivity extends Activity {
                .setOnCancelListener(d -> done(RESUME));
     Ports.Port port = Ports.of(game);
     if (port.udpPort != 0) hosting = new PortHosting(this, library, port, menu, hostingScreen);
-    if (hosting != null && PortLink.current == null
-        && getIntent().getBooleanExtra(EXTRA_PLAY_TOGETHER, false))
-      hosting.show();
+    keepGame(port);
+    role = getIntent().getIntExtra(EXTRA_ROLE, PortLink.ALONE);
+    if (hosting != null) hosting.only = role == PortLink.HOST;
+    // Add-ons from before roles may not notice a friend in the middle of the game.
+    if (hosting != null && port.joinsInGame && getIntent().hasExtra(EXTRA_ROLE))
+      joining = new PortJoining(this, library, port, menu, hostingScreen);
+    fromGame = hosting != null && PortLink.current == null
+        && getIntent().getBooleanExtra(EXTRA_PLAY_TOGETHER, false);
+    if (fromGame) playTogether(() -> done(RESUME));
     else showMenu();
     menu.setOnBack(() -> back.run());
     dialog = menu.show();
@@ -114,9 +123,46 @@ public class PortMenuActivity extends Activity {
   protected void onDestroy() {
     if (shown == this) shown = null;
     if (hosting != null) hosting.close();
+    if (joining != null) joining.close();
     if (dialog != null) dialog.dismiss();
+    if (gameKept != null) unbindService(gameKept);
+    gameKept = null;
     super.onDestroy();
   }
+
+  private android.content.ServiceConnection gameKept;
+
+  /** Behind this menu Android takes the game for one that nobody needs, and may end it. */
+  private void keepGame(Ports.Port port) {
+    android.content.ServiceConnection connection = new android.content.ServiceConnection() {
+      @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder binder) {}
+      @Override public void onServiceDisconnected(android.content.ComponentName name) {
+        if (gameKept != this) return;
+        gameKept = null; // it ended, and is not to be started again
+        unbindService(this);
+      }
+    };
+    try {
+      // Add-ons from before do not have it.
+      if (bindService(new Intent().setClassName(port.pkg, "org.emugo.port.PlayingTogetherService"),
+              connection, Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT))
+        gameKept = connection;
+      else unbindService(connection);
+    } catch (SecurityException | IllegalArgumentException e) {
+      android.util.Log.w("EmuGo-port", "Game not kept: " + e.getMessage());
+    }
+  }
+
+  private int role;
+
+  /** The page that fits what the player is about to do in the game. */
+  private void playTogether(Runnable back) {
+    if (role == PortLink.GUEST && joining != null && PortLink.current == null) joining.show(back);
+    else hosting.show();
+  }
+
+  /** The game itself has asked for Play together: back leads to it, not to the menu. */
+  private boolean fromGame;
 
   private final PortHosting.Screen hostingScreen = new PortHosting.Screen() {
     @Override
@@ -126,7 +172,8 @@ public class PortMenuActivity extends Activity {
 
     @Override
     public void showMenu() {
-      PortMenuActivity.this.showMenu();
+      if (fromGame) done(RESUME);
+      else PortMenuActivity.this.showMenu();
     }
 
     @Override
@@ -136,6 +183,10 @@ public class PortMenuActivity extends Activity {
 
     @Override
     public void joinFriend() {
+      if (joining != null) {
+        joining.show(hosting::show);
+        return;
+      }
       if (PortHostActivity.latest != null) PortHostActivity.latest.joinNext = true;
       done(QUIT);
     }
@@ -147,6 +198,7 @@ public class PortMenuActivity extends Activity {
     if (code == PortHosting.PERMISSION_REQUEST && hosting != null)
       hosting.permissionAnswered(
           results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+    if (code == NetJoin.PERMISSION_REQUEST && joining != null) joining.permissionAnswered();
   }
 
   private void showMenu() {
@@ -155,6 +207,8 @@ public class PortMenuActivity extends Activity {
     items.add(R.string.resume_game);
     items.add(R.string.take_screenshot);
     PortLink link = PortLink.current;
+    boolean more = link != null && hosting != null && PortLink.hasRoom(Ports.of(game));
+    if (more) items.add(R.string.let_someone_else_join);
     if (link != null) items.add(R.string.leave_session);
     else if (hosting != null) items.add(R.string.play_together);
     if (SecondScreenApps.available(this)) items.add(R.string.second_screen_apps);
@@ -167,10 +221,10 @@ public class PortMenuActivity extends Activity {
       if (item == R.string.take_screenshot) {
         Sounds.play(Sounds.Sound.SHUTTER);
         done(SCREENSHOT);
-      } else if (item == R.string.play_together) {
-        hosting.show();
+      } else if (item == R.string.play_together || item == R.string.let_someone_else_join) {
+        playTogether(this::showMenu);
       } else if (item == R.string.leave_session) {
-        link.leave();
+        PortLink.leaveAll();
         showMenu();
       } else if (item == R.string.second_screen_apps) {
         back = this::showMenu;

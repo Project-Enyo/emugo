@@ -39,6 +39,8 @@
 #include "Savestate.h"
 #include "clipboard.h"
 #include "icons.h"
+#include "caution.h"
+#include "chat.h"
 #include "letters.h"
 #include "looks.h"
 #include "menus.h"
@@ -46,6 +48,7 @@
 #include "shapes.h"
 #include "sight.h"
 #include "tutorial.h"
+#include "visit.h"
 
 // After melonDS, whose types it does not share.
 #include "SDL.h"
@@ -143,6 +146,7 @@ std::unique_ptr<NDS> make_console() {
     if (!icons::load(rom)) SDL_Log("No items that are known");
     tutorial::offer(rom);
     looks::offer(rom);
+    visit::offer(rom);
     save_path = saves + "/Animal Crossing Wild World.sav";
     std::vector<u8> save = read(save_path);
 
@@ -364,6 +368,8 @@ struct Picture {
         for (const auto &l : renderer.GetLetters())
             out.letters.push_back({l.X, l.Y, l.Top, l.Bottom, l.Glyph, l.Lower, l.Shift, l.Layer, l.Order, 1, 0, 0, {l.Box[0], l.Box[1]}});
         out.colors = renderer.GetLetterColors();
+        if (renderer.HideB) chat::show(nds, out);
+        caution::show(nds, out);
         return out;
     }
 
@@ -433,7 +439,7 @@ bool dark(NDS &nds, int screen) {
     if (mode > 1 || (control >> 8 & 15) || ((palette[0] | palette[1] << 8) & 0x7FFF)) return false;
     const u8 *sprites = &nds.GPU.OAM[first ? 0 : 0x400];
     for (int i = 0; control & 1 << 12 && i < 128; i++)
-        if ((sprites[i * 8 + 1] & 3) != 2 && sprites[i * 8] < screens::HEIGHT) return false;
+        if ((sprites[i * 8 + 1] & 3) != 2 && sprites[i * 8] < screens::HEIGHT && !sight::signal(nds, first, i)) return false;
     return true;
 }
 
@@ -547,6 +553,7 @@ private:
         tutorial::update(nds);
         looks::update(nds);
         sight::smooth(nds);
+        sight::keep(nds);
         nds.RunFrame();
         while (nds.SPU.ReadOutput(unheard, 2048) > 0) {}
     }
@@ -899,7 +906,9 @@ int port_main(void) {
         sight::mend(*nds);
         tutorial::update(*nds);
         looks::update(*nds);
+        visit::update(*nds);
         sight::smooth(*nds);
+        sight::keep(*nds);
         auto run = [&] {
             const auto start = Clock::now();
             nds->RunFrame();
@@ -918,6 +927,19 @@ int port_main(void) {
             renderer.Hidden = !picture_seen;
             renderer.WorldWanted = next_seen;
         };
+        const auto picture_time = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(PICTURE));
+        if (port_unseen && port_unseen() && picture.begun) {
+            /* Behind EmuGo!'s menu, because others play along. */
+            draws(false, false);
+            run();
+            write_saves(*nds);
+            due = std::max(due + picture_time, Clock::now() - 4 * picture_time);
+            std::this_thread::sleep_until(due);
+            SDL_GL_SwapWindow(window);
+            measured = Clock::now();
+            busy = pictures = skipped = 0;
+            continue;
+        }
         const double left = waiting() + PICTURE - rhythm.next();
         if (sound) reserve.had(left);
         since_hidden++;
@@ -940,7 +962,6 @@ int port_main(void) {
         /* In the black before the title some sound is made in advance: the town's first pictures take a third of a second. */
         if (sound && picture.begun && nds->NumFrames < 3000 && nds->GPU.GPU3D.RenderNumPolygons == 0 &&
             waiting() < Reserve::AHEAD) run();
-        const auto picture_time = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(PICTURE));
         due = std::max(due, Clock::now() - 2 * picture_time);
         write_saves(*nds);
         clipboard::update(*nds, {screens::fetch_clipboard, screens::put_clipboard});

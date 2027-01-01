@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "game.h"
+#include "visit.h"
 #ifdef __ANDROID__
 #include <android/log.h>
 #endif
@@ -127,8 +128,8 @@ int MP_SendReply(u8 *, int, u64, u16, void *) { return 0; }
 int MP_SendAck(u8 *, int, u64, void *) { return 0; }
 int MP_RecvHostPacket(u8 *, u64 *, void *) { return 0; }
 u16 MP_RecvReplies(u8 *, u64, u16, void *) { return 0; }
-int Net_SendPacket(u8 *, int, void *) { return 0; }
-int Net_RecvPacket(u8 *, void *) { return 0; }
+int Net_SendPacket(u8 *data, int size, void *) { return visit::send(data, size); }
+int Net_RecvPacket(u8 *data, void *) { return visit::receive(data); }
 
 void Camera_Start(int, void *) {}
 void Camera_Stop(int, void *) {}

@@ -29,6 +29,16 @@ final class NetJoin {
     /** A choice to make before the game starts; chosen gets the index of the picked label. */
     void showChoice(String title, String text, List<String> labels,
         java.util.function.IntConsumer chosen);
+
+    /** Whether this game can be joined from here. */
+    default boolean wants(NetGame game) {
+      return true;
+    }
+
+    /** The session belongs to a game that is already running here. False starts the game. */
+    default boolean takes(Library.Game port, NetSession session) {
+      return false;
+    }
   }
 
   static final int PERMISSION_REQUEST = 42;
@@ -63,6 +73,16 @@ final class NetJoin {
               android.Manifest.permission.ACCESS_COARSE_LOCATION}
         : new String[] {android.Manifest.permission.ACCESS_FINE_LOCATION,
               android.Manifest.permission.ACCESS_COARSE_LOCATION};
+  }
+
+  /**
+   * What to say while no host is there: without Android's location setting, scans find nothing,
+   * and only some devices are found in other ways.
+   */
+  static int nobodyYet(android.content.Context context) {
+    if (!WifiDirect.on(context)) return R.string.wifi_is_off;
+    return context.getSystemService(android.location.LocationManager.class).isLocationEnabled()
+        ? R.string.looking_for_players : R.string.location_is_off;
   }
 
   static boolean permitted(Activity activity) {
@@ -126,6 +146,14 @@ final class NetJoin {
 
   private boolean open() {
     endWifi();
+    if (!WifiDirect.on(activity)) {
+      open = true;
+      screen.showOffers(offers);
+      WifiDirect.whenOn(activity, () -> {
+        if (open && session == null && !choosing) open();
+      });
+      return true;
+    }
     WifiDirect direct = new WifiDirect(activity);
     if (!direct.available()) {
       PocketNotice.show(activity, R.string.wifi_direct_unavailable);
@@ -248,6 +276,10 @@ final class NetJoin {
             game = NetGame.decode(payload);
           } catch (IOException e) {
             fail(R.string.could_not_connect);
+            return;
+          }
+          if (!screen.wants(game)) {
+            fail(activity.getString(R.string.friend_plays_x, game.title));
             return;
           }
           if (Library.PORTS.folder.equals(game.system)) {
@@ -566,6 +598,7 @@ final class NetJoin {
     }
     launched = true;
     open = false;
+    if (screen.takes(port, session)) return;
     screen.closed();
     Ports.launch(activity, library, port, session);
   }
@@ -635,6 +668,7 @@ final class NetJoin {
     }
     NetGame.forgetBorrowed();
     if (online != null) online.stop();
+    WifiDirect.stopWaiting(activity);
     endWifi();
     screen.closed();
   }

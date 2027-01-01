@@ -96,6 +96,12 @@ public final class WildWorldActivity extends SdlPortActivity {
     }
   };
 
+  /** Others may be visiting. */
+  @Override
+  protected boolean worksUnseen() {
+    return true;
+  }
+
   @Override
   protected void onCreate(Bundle state) {
     current = this;
@@ -338,7 +344,9 @@ public final class WildWorldActivity extends SdlPortActivity {
   }
 
   /** Speech bubbles and what is on them, in the order of shapes.h. They are pictures of our own. */
-  private static final String[] SHAPES = {"bubble", "name", "box", "arrow", "disc", "wheel", "button", "buttons", "pen", "feather"};
+  private static final String[] SHAPES = {"bubble", "name", "box", "arrow", "disc", "wheel", "button", "buttons", "pen", "feather",
+      "signal3", "signal2", "signal1", "signal0",
+      "fill", "resetti", "butterfly", "end"};
 
   /** Pixels for one of the DS, and how many of its pixels are between two of them. */
   private static final int SHAPE_SCALE = 6;

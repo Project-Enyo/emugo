@@ -22,6 +22,11 @@ void port_playstation_prompts(bool value);
 void port_window(void *window, int width, int height);
 /* Returns once the game stands still. */
 void port_pause(bool paused);
+/* EmuGo!'s menu covers the game, which goes on all the same because others play along: unseen and unheard, until
+ * port_pause() or false. Not for games that draw with Vulkan. */
+void port_behind_menu(bool value);
+/* For the game: whether nobody sees it at the moment, so that it need not draw. */
+bool port_unseen(void) __attribute__((weak));
 /* Ends the game as closing its window would. */
 void port_quit(void);
 /* The game is over: nobody has to wait for it any more. */
@@ -44,6 +49,9 @@ enum { PORT_ALONE, PORT_HOST, PORT_GUEST };
 int port_player(void);
 /* Opens EmuGo!'s menu to play together, as the player could themselves. */
 void port_play_together(void);
+/* What this player is about to be, as soon as the game knows: PORT_HOST when others can only come to them, PORT_GUEST when
+ * they want to go to someone. EmuGo!'s menu then offers only that. PORT_ALONE again when either is possible. */
+void port_role(int player);
 
 /* video.c; for port_frame(). buttons: SDL_BUTTON_LMASK and so on. */
 void port_mouse(int x, int y, uint32_t buttons);
@@ -75,6 +83,8 @@ void port_touch(int finger, bool down, int x, int y) __attribute__((weak));
 
 /* The game stands still, or goes on. audio.c has it for games that use SDL's sound. */
 void port_audio_pause(bool paused);
+/* It goes on, but is not to be heard. audio.c has it as well. */
+void port_audio_quiet(bool quiet) __attribute__((weak));
 /* The game is being closed, often while it stands still: nothing may be heard any more, but the
  * sound must not keep the game from ending. Then no port_audio_pause(false) follows. */
 void port_audio_end(void);

@@ -38,7 +38,7 @@ public final class PortSessionService extends Service {
   public int onStartCommand(Intent intent, int flags, int startId) {
     PortLink link = PortLink.current;
     if (link != null && intent != null && ACTION_LEAVE.equals(intent.getAction())) {
-      link.leave();
+      PortLink.leaveAll();
       link = null;
     }
     if (link == null) {
@@ -46,7 +46,7 @@ public final class PortSessionService extends Service {
       return START_NOT_STICKY;
     }
     try {
-      Notification notification = notification(link.session.peerName);
+      Notification notification = notification(PortLink.names());
       if (Build.VERSION.SDK_INT >= 34)
         startForeground(
             NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);

@@ -1,0 +1,4 @@
+<!-- The left end of what a player says to the others. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 16">
+  <path id="outline" fill="#f8a0f8" d="M8 0 C3.58 0 0 3.58 0 8 C0 12.42 3.58 16 8 16 Z"/>
+</svg>

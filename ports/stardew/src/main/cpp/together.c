@@ -1,7 +1,8 @@
 /* Playing together through EmuGo! (see common's port.h). The game's own way to play in the same
  * network does the rest; this only spares the players its address and server settings:
  * - The host's farm opens to other players as soon as someone has joined in EmuGo!.
- * - The guest's title screen goes to the list of the host's cabins, and the Co-op button does. */
+ * - The guest's title screen goes to the list of the host's cabins, and the Co-op button does.
+ * - Whoever chooses in the Co-op menu to join in the network, or loads a farm there to host it, gets EmuGo!'s menu for that. */
 #define _GNU_SOURCE /* memmem */
 #include <stdint.h>
 #include <stdio.h>
@@ -19,11 +20,12 @@
 
 #define SINGLE_PLAYER 0
 #define SERVER 2
+#define JOIN_TAB 0 /* of the Co-op menu */
 
-static MonoClass *game, *title_menu, *coop_menu, *farmhand_menu, *lan_client;
+static MonoClass *game, *title_menu, *coop_menu, *farmhand_menu, *address_menu, *lan_client;
 static MonoVTable *game_statics;
 static MonoMethod *get_menu, *get_sub_menu, *set_sub_menu, *new_farmhand_menu, *new_client, *init_client;
-static MonoClassField *mode, *multiplayer, *in_position, *retry_time, *retries;
+static MonoClassField *mode, *multiplayer, *in_position, *tab, *retry_time, *retries;
 static bool usable;
 static int joined; /* the player this session's game has been told about */
 
@@ -75,6 +77,7 @@ void together_start(MonoImage *image) {
     title_menu = mono_class_from_name(image, "StardewValley.Menus", "TitleMenu");
     coop_menu = mono_class_from_name(image, "StardewValley.Menus", "CoopMenu");
     farmhand_menu = mono_class_from_name(image, "StardewValley.Menus", "FarmhandMenu");
+    address_menu = mono_class_from_name(image, "StardewValley.Menus", "TitleTextInputMenu");
     lan_client = mono_class_from_name(image, "StardewValley.Network", "LidgrenClient");
     get_menu = method(game, "get_activeClickableMenu", 0);
     get_sub_menu = method(title_menu, "get_subMenu", 0);
@@ -85,6 +88,7 @@ void together_start(MonoImage *image) {
     mode = field(game, "multiplayerMode");
     multiplayer = field(game, "multiplayer");
     in_position = field(title_menu, "titleInPosition");
+    tab = field(coop_menu, "currentTab");
     retry_time = field(lan_client, "retryMs");
     retries = field(lan_client, "maxRetryAttempts");
     if (!usable) fprintf(stderr, "Unknown version: join over the menu, at 127.0.0.1\n");
@@ -118,7 +122,8 @@ static bool show_cabins(bool first) {
     uint8_t ready;
     mono_field_get_value(menu, in_position, &ready);
     MonoObject *sub = call(get_sub_menu, NULL, NULL, NULL);
-    if (!ready || (sub ? mono_object_get_class(sub) != coop_menu : !first)) return false;
+    MonoClass *shown = sub ? mono_object_get_class(sub) : NULL;
+    if (!ready || (shown != coop_menu && !(first && (!shown || shown == address_menu)))) return false;
 
     /* setMenu(new FarmhandMenu(Game1.multiplayer.InitClient(new LidgrenClient("127.0.0.1")))) */
     MonoDomain *domain = mono_domain_get();
@@ -142,11 +147,40 @@ static bool show_cabins(bool first) {
     return true;
 }
 
+/* What this player is about to do, and EmuGo!'s menu when they do it. */
+static void look_ahead(void) {
+    static bool from_title, asks_address;
+    bool address = false;
+    if (game_in_world()) {
+        port_role(PORT_HOST); /* joining is only possible from the title screen */
+        uint8_t value;
+        mono_field_static_get_value(game_statics, mode, &value);
+        if (from_title && value == SERVER) port_play_together();
+        from_title = false;
+    } else {
+        MonoObject *menu = call(get_menu, NULL, NULL, NULL);
+        if (!menu || mono_object_get_class(menu) != title_menu) return; /* a menu or a scene in the world */
+        from_title = true;
+        MonoObject *sub = call(get_sub_menu, NULL, NULL, NULL);
+        MonoClass *shown = sub ? mono_object_get_class(sub) : NULL;
+        int page = JOIN_TAB;
+        if (shown == coop_menu) mono_field_get_value(sub, tab, &page);
+        address = shown == address_menu;
+        port_role(address || (shown == coop_menu && page == JOIN_TAB) ? PORT_GUEST : shown == coop_menu ? PORT_HOST : PORT_ALONE);
+        if (address && !asks_address) port_play_together();
+    }
+    asks_address = address;
+}
+
 void together_frame(void) {
     int player = port_player();
     if (player == PORT_ALONE) joined = PORT_ALONE;
-    if (player == PORT_ALONE || !usable) return;
+    if (!usable) return;
     if (!game_statics && !(game_statics = mono_class_vtable(mono_domain_get(), game))) return;
+    if (player == PORT_ALONE) {
+        look_ahead();
+        return;
+    }
     if (player == PORT_HOST) {
         open_farm(); /* also the next one, after the title screen */
     } else if (show_cabins(joined != player)) {

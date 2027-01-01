@@ -18,7 +18,7 @@
 
 static JavaVM *vm;
 static jclass activity;
-static jmethodID on_ended, on_rumble, on_play_together, on_drawn;
+static jmethodID on_ended, on_rumble, on_play_together, on_role, on_drawn;
 static atomic_int player;
 
 /* ---- Output of the game: to the system log and to a file for bug reports ---- */
@@ -92,6 +92,14 @@ void port_play_together(void) {
     (*env)->CallStaticVoidMethod(env, activity, on_play_together);
 }
 
+void port_role(int player) {
+    static int last = PORT_ALONE;
+    JNIEnv *env;
+    if (player == last || (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return;
+    last = player;
+    (*env)->CallStaticVoidMethod(env, activity, on_role, player);
+}
+
 /* ---- Called by SdlPortActivity ---- */
 
 static char *copy(JNIEnv *env, jstring value) {
@@ -109,6 +117,7 @@ JNIEXPORT void JNICALL JNI(nativeStart)(JNIEnv *env, jclass cls, jstring folder,
     on_ended = (*env)->GetStaticMethodID(env, cls, "onEnded", "(I)V");
     on_rumble = (*env)->GetStaticMethodID(env, cls, "onRumble", "(III)V");
     on_play_together = (*env)->GetStaticMethodID(env, cls, "onPlayTogether", "()V");
+    on_role = (*env)->GetStaticMethodID(env, cls, "onRole", "(I)V");
     on_drawn = (*env)->GetStaticMethodID(env, cls, "onDrawn", "()V");
     char *path = copy(env, log);
     redirect_output(path);
@@ -141,6 +150,11 @@ JNIEXPORT void JNICALL JNI(nativeSurface)(JNIEnv *env, jclass cls, jobject surfa
 JNIEXPORT void JNICALL JNI(nativePause)(JNIEnv *env, jclass cls, jboolean paused) {
     (void)env, (void)cls;
     port_pause(paused);
+}
+
+JNIEXPORT void JNICALL JNI(nativeBehindMenu)(JNIEnv *env, jclass cls, jboolean value) {
+    (void)env, (void)cls;
+    port_behind_menu(value);
 }
 
 JNIEXPORT void JNICALL JNI(nativeQuit)(JNIEnv *env, jclass cls) {

@@ -14,6 +14,11 @@ void mend(melonDS::NDS &nds);
  * of the DS, and the ground otherwise than each tree: all of it trembles. Makes that 65536ths, which it reckons with
  * anyway. To be called before each picture too. */
 void smooth(melonDS::NDS &nds);
+/* The camera's angle is rounded too, and with it the whole picture hops. Keeps what the game makes it from, for
+ * GPU3D::HoldSteady. To be called before each picture too. */
+void keep(melonDS::NDS &nds);
+/* Whether a sprite shows how good the connection to others is. That also stays while it is black. */
+bool signal(melonDS::NDS &nds, bool first, int number);
 /* Whether there is nothing but black on a screen, 0 for the upper one, also if that is a layer in front of all else. */
 bool black(melonDS::NDS &nds, int screen);
 /* Whether the menu with one's things is there, */

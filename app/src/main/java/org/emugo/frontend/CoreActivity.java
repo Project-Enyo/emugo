@@ -2135,6 +2135,19 @@ public final class CoreActivity extends Activity {
       requestPermissions(new String[] {WifiDirect.permission()}, NEARBY_PERMISSION);
       return;
     }
+    if (!WifiDirect.on(this)) {
+      WifiDirect.whenOn(this, () -> {
+        if (pauseMenu != null && net == null) startHosting();
+      });
+      pauseBack = this::stopHosting;
+      pauseMenu.replacePage(getString(R.string.wifi_is_off_title), getString(R.string.wifi_is_off),
+          labels(R.string.turn_on_wifi, R.string.cancel), -1, (d, w) -> {
+            if (w == 0) WifiDirect.showSwitch(this);
+            else stopHosting();
+          });
+      WifiDirect.showSwitch(this);
+      return;
+    }
     wifi = new WifiDirect(this);
     if (!wifi.available()) {
       PocketNotice.show(this, R.string.wifi_direct_unavailable);
@@ -2330,6 +2343,7 @@ public final class CoreActivity extends Activity {
   }
 
   private void stopHosting() {
+    WifiDirect.stopWaiting(this);
     hostingOnline = false;
     closeServer();
     if (wifi != null && net == null) {

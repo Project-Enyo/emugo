@@ -1,0 +1,4 @@
+<!-- One color, as large as it has to be. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8">
+  <rect id="outline" fill="#6060c0" x="0" y="0" width="8" height="8"/>
+</svg>

@@ -32,6 +32,12 @@ public final class StardewActivity extends DotnetPortActivity {
   }
 
   // ---- Game ----
+  /** Others may be on the farm. */
+  @Override
+  protected boolean worksUnseen() {
+    return true;
+  }
+
   /** What the game's own split screen allows. */
   @Override
   protected int players() {

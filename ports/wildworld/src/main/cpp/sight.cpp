@@ -7,6 +7,8 @@
 #include <iterator>
 #include <utility>
 
+#include "shapes.h"
+
 using namespace melonDS;
 
 namespace {
@@ -72,14 +74,18 @@ struct Lookup {
     int count = 0;
 };
 Lookup lookups[] = {
-    /* where a thing in the world is */
-    {{0x0430, 0x0C00, ANY, 0x0044, 0x1C38, 0x1C61, 0x004A, ANY, 0x5E89}, 4, false, 14},
-    {{0x0438, 0x0C00, ANY, 0x0044, 0x1C30, 0x1C61, 0x004A, ANY, 0x5E89}, 4, false, 14},
-    /* and how it is turned: a matrix, */
+    /* how something is turned: a matrix, */
     {{0x1801, 0xE1A0, 0x1821, 0xE1A0, ANY, 0xE1A0, 0x2081, 0xE1A0, 0x1001, 0xE282, ANY, 0xE59F, 0xC082, 0xE1A0, 0x2081, 0xE1A0}, 8, true, 20},
     /* a vector */
     {{0x1801, 0xE1A0, 0x1821, 0xE1A0, ANY, 0xE1A0, 0x2081, 0xE1A0, 0x1001, 0xE282, ANY, 0xE59F, 0x4082, 0xE1A0, 0x2081, 0xE1A0}, 8, true, 20},
 };
+/* Where a thing in the world is, and the camera: around the axis of the roll, by an angle from a division that is rounded
+ * and with rounded sines. NDS::ARM9Write32 does that instead, exactly. */
+const Place roll{{0x68A0 /* ldr r0, [r4, #8] */, ANY, 0x6809, ANY, ANY, ANY /* ldr r1, =0x2999 */, 0x4348, 0x0100, ANY, 0x6820, 0x6028, ANY, 0x0C00}};
+/* And back, which only knew 4096 places around it: whom the camera follows went in steps of those. */
+const Place flat{{0x68A0 /* ldr r0, [r4, #8] */, 0x6861 /* ldr r1, [r4, #4] */, ANY, ANY, 0x1C06, 0x6820, 0x6028, 0x68A0, 0x1C01}};
+constexpr u32 FLAT_END = 52, FLAT_FAR = 38, FLAT_AROUND = 46, AROUND = 0xC4EC6;
+constexpr u32 ROLL_END = 60, ROLL_TURN = 10, ROLL_ANGLE = 16, ROLL_FAR = 30, ROLL_TABLE = 36;
 /* What puts one's pattern behind the menu, what makes a sound, and where the game's loop has something to do. */
 const Place pattern{{0xB5F0, 0xB085, 0x9001, 0x4939, 0x7809, 0x2904, 0xD002}, 0x06E3AC};
 const Place sound{{0x1C01, 0x4801, 0x4B01, 0x4718}, 0x004100};
@@ -112,6 +118,24 @@ constexpr u16 OURS[] = {
 constexpr int INSTEAD = 30, NUMBERS = 6;
 constexpr u32 PRESS = 1; /* the sound of the game's buttons */
 constexpr u32 HERE = 0x01FFFE00; /* the game does not use the end of this memory */
+static_assert(sizeof(OURS) + (NUMBERS + 2) * 4 <= 0x100); /* see LOOKS */
+/* What makes the camera's matrix, from where it is, what is up and what it looks at. Only the matrix is kept, and rounded.
+ * That is called first, which keeps the other two for GPU3D::WatchView. */
+const Place look_at{{0xD024, 0xE24D, 0x9000, 0xE1A0, 0x6000, 0xE599, 0x5000, 0xE592, 0x0000, 0xE28D, 0x5005, 0xE046, 0x5000, 0xE58D, 0x7004, 0xE599}, 0x114654 /* its second instruction */};
+constexpr u32 LOOKS = 0x01FFFF00, LOOK_AT = 0xE92D43F0 /* push {r4-r9, lr}, its first one */;
+constexpr u32 KEEP[] = {
+    0xE92D40F8, /* push {r3-r7, lr} */
+    0xE59F3030, /* ldr r3, =kept */
+    0xE5934000, 0xE2844001, 0xE4834004, /* counts */
+    0xE2044003, 0xE0844084, 0xE0833184, /* r3 += (r4 & 3) * 24 */
+    0xE8900070, 0xE8A30070, /* where it is, in r0 */
+    0xE8920070, 0xE8830070, /* what it looks at, in r2 */
+    0xE8BD40F8, /* pop {r3-r7, lr} */
+    LOOK_AT,
+    0, /* b, to the second one */
+    LOOKS + 64,
+};
+static_assert(sizeof(KEEP) == 64);
 constexpr u32 FINE = 0x0C000000; /* our table, see NDS::ARM9Read16 */
 constexpr int CLOSER = 72; /* 1/64 */
 constexpr u32 GAME = 0x3FFE0C; /* its code, from the card */
@@ -162,6 +186,56 @@ void sight::smooth(NDS &nds) {
         if (at + 4 <= nds.MainRAMMask + 1) memcpy(&value, ram + at, 4);
         return value;
     };
+    static u32 rolls[4], back;
+    static int num_rolls;
+    if (!num_rolls && search)
+        for (u32 where = 0; where < CODE && num_rolls < int(std::size(rolls)); where += 2) {
+            if (roll.there(ram, where)) rolls[num_rolls++] = where;
+            if (flat.there(ram, where)) back = where;
+        }
+    auto half = [&](u32 where) { return u16(word(where)); };
+    /* Where the number is that this loads. */
+    auto number = [&](u32 where) { return ((where + 4) & ~3u) + (half(where) & 0xFF) * 4; };
+    for (int i = 0; i < num_rolls; i++) {
+        const u32 at = rolls[i];
+        if (!roll.there(ram, at)) continue;
+        const u16 angle = half(at + ROLL_ANGLE), away = half(at + ROLL_FAR);
+        if (half(at + ROLL_TURN) >> 8 != 0x49 || word(number(at + ROLL_TURN)) != 0x2999 || half(at + ROLL_TABLE) >> 8 != 0x49 ||
+            (angle & 0xFFF8) != 0x1400 /* asrs, r0, #16 */ || (away & 0xFFC7) != 0x1C00 /* adds r0, */ || at % 4 != 2)
+            continue;
+        const u32 table = number(at + ROLL_TABLE);
+        const u16 to = angle & 7, from = away >> 3 & 7;
+        const u16 code[] = {
+            u16(0x4A00 | (table - ((at + 6 + 4) & ~3u)) / 4), /* ldr r2, =FINE */
+            0x2301, 0x049B, 0x18D2, /* r2 += 1 << 18 */
+            0x6010, 0x6051, u16(0x6090 | from), /* str r0, [r2]; str r1, [r2, #4]; str, [r2, #8] */
+            0x6820, 0x6028, /* one side stays */
+            0x6810, 0x6068, 0x6850, 0x60A8, /* the others are there */
+            u16(0x6890 | to), /* ldr, [r2, #8]: the angle */
+            u16(0xE000 | (ROLL_END - (6 + 14 * 2) - 4) / 2), /* b */
+        };
+        nds.ARM9Write32(RAM + table, FINE);
+        /* The other way is just before the first one, and takes its number too. */
+        const u32 far = number(back + FLAT_FAR), call = word(back + FLAT_AROUND);
+        const u32 around = ((back + FLAT_AROUND + 4 + (s32(call << 21 | (call >> 16 & 0x7FF) << 10) >> 9)) & ~3u) + 0x58;
+        if (back && i == 0 && back % 4 == 0 && table > back && table - back < 1000 && flat.there(ram, back) &&
+            half(back + FLAT_FAR) >> 8 == 0x49 && word(around) == AROUND) {
+            const u16 other[] = {
+                u16(0x4B00 | (table - ((back + 4 + 4) & ~3u)) / 4), /* ldr r3, =FINE */
+                0x2701, 0x04BF, 0x19DB, 0x3310, /* r3 += (1 << 18) + 16 */
+                0x6018, 0x6059, /* str r0, [r3]; str r1, [r3, #4] */
+                u16(0x4A00 | (far - ((back + 18 + 4) & ~3u)) / 4), 0x609A, /* how far the ground is: [r3, #8] */
+                0x4A05, 0x60DA, /* how far around: [r3, #12] */
+                0x6820, 0x6028, 0x6818, 0x6068, 0x6858, 0x60A8, 0x689E,
+                u16(0xE000 | (FLAT_END - (4 + 18 * 2) - 4) / 2), /* b */
+                0, /* to a multiple of 4 */
+            };
+            static_assert(4 + sizeof(other) == 44);
+            for (u32 k = 0; k < std::size(other); k++) nds.ARM9Write16(RAM + back + 4 + k * 2, other[k]);
+            nds.ARM9Write32(RAM + back + 44, AROUND);
+        }
+        for (u32 k = 0; k < std::size(code); k++) nds.ARM9Write16(RAM + at + 6 + k * 2, code[k]);
+    }
     for (Lookup &one : lookups) {
         const Place place{one.looks};
         if (!one.count && search)
@@ -183,6 +257,17 @@ void sight::smooth(NDS &nds) {
     }
 }
 
+bool sight::signal(NDS &nds, bool first, int number) {
+    const u8 *sprite = &nds.GPU.OAM[(first ? 0 : 0x400) + number * 8];
+    const u32 control = first ? nds.GPU.GPU2D_A.DispCnt : nds.GPU.GPU2D_B.DispCnt;
+    if (sprite[1] & 0xE1 || sprite[3] >> 6 != 1) return false; /* 16 x 16, 16 colors, not turned */
+    const u32 at = u32(sprite[4] | (sprite[5] & 3) << 8) << (control & 1 << 4 ? 5 + (control >> 20 & 3) : 5);
+    u32 tile[8];
+    for (u32 i = 0; i < 8; i++)
+        tile[i] = first ? nds.GPU.ReadVRAM_AOBJ<u32>(0x06400000 + at + i * 4) : nds.GPU.ReadVRAM_BOBJ<u32>(0x06600000 + at + i * 4);
+    return shapes::signal(reinterpret_cast<const u8 *>(tile)) >= 0;
+}
+
 bool sight::black(NDS &nds, int screen) {
     auto &gpu = nds.GPU;
     const bool first = (screen == 0) == gpu.ScreenSwap;
@@ -201,7 +286,9 @@ bool sight::black(NDS &nds, int screen) {
     /* From the front to the back. */
     for (int order = 0; order < 4; order++) {
         for (int i = 0; control & 1 << 12 && !(darkened & 1 << 4) && i < 128; i++)
-            if ((sprites[i * 8 + 1] & 3) != 2 && sprites[i * 8] < 192 && (sprites[i * 8 + 5] >> 2 & 3) == order) return false;
+            if ((sprites[i * 8 + 1] & 3) != 2 && sprites[i * 8] < 192 && (sprites[i * 8 + 5] >> 2 & 3) == order &&
+                !signal(nds, first, i))
+                return false;
         for (int layer = 0; layer < 4; layer++) {
             const u16 own = unit.BGCnt[layer];
             if (!(control & 1 << (8 + layer)) || (own & 3) != order || darkened & 1 << layer) continue;
@@ -236,7 +323,8 @@ bool sight::black(NDS &nds, int screen) {
 
 bool sight::menu(NDS &nds) {
     const auto &screen = nds.GPU.GPU2D_B;
-    return screen.DispCnt & 1 << 10 && screen.BGCnt[1] == 0x0D02 && screen.BGCnt[2] == 0x0E03 && screen.BGCnt[3] == 0x0F02;
+    /* Not all of its pages use the second layer; then whatever had it before is still to be read there. */
+    return screen.DispCnt & 1 << 10 && (!(screen.DispCnt & 1 << 9) || screen.BGCnt[1] == 0x0D02) && screen.BGCnt[2] == 0x0E03 && screen.BGCnt[3] == 0x0F02;
 }
 
 /* Has our code called, where something is wanted then: the dots, or a sound. */
@@ -267,6 +355,35 @@ static bool ours(NDS &nds, int what, u32 value) {
     }
     memcpy(here + (wanted - HERE) + what * 4, &value, 4);
     return true;
+}
+
+/* The camera has to be known more exactly than the DS does. */
+void sight::keep(NDS &nds) {
+    const u8 *ram = nds.MainRAM;
+    static Place place = look_at;
+    static int pictures;
+    if (!place.there(ram, place.at)) {
+        if (pictures++ % 60 || pictures > 60 * 20) return;
+        const u32 before = place.at;
+        place.at = 0;
+        if (!place.find(ram, true)) {
+            place.at = before;
+            return;
+        }
+    }
+    auto jump = [](u32 from, u32 to) { return 0xEA000000 | ((to - from - 8) >> 2 & 0xFFFFFF); };
+    const u32 at = RAM + place.at - 4;
+    u32 first;
+    memcpy(&first, ram + place.at - 4, 4);
+    if (first == LOOK_AT) {
+        u32 code[std::size(KEEP)];
+        memcpy(code, KEEP, sizeof(code));
+        code[14] = jump(LOOKS + 14 * 4, at + 4);
+        memcpy(&nds.ARM9.ITCM[LOOKS & 0x7FFF], code, sizeof(code));
+        memset(&nds.ARM9.ITCM[(LOOKS & 0x7FFF) + 64], 0, 100);
+        nds.ARM9Write32(at, jump(at, LOOKS));
+    } else if (first != jump(at, LOOKS)) return;
+    nds.GPU.GPU3D.Looks = reinterpret_cast<const u32 *>(&nds.ARM9.ITCM[(LOOKS & 0x7FFF) + 64]);
 }
 
 void sight::press(NDS &nds) { ours(nds, 1, PRESS); }

@@ -17,6 +17,24 @@ final class Online {
   /** The buttons a code is made of, by their Nintendo names; index = digit. */
   static final String[] SYMBOLS = {"A", "B", "X", "Y", "UP", "DOWN", "LEFT", "RIGHT", "L", "R"};
   static final int LENGTH = 8;
+
+  /** The place of a button in SYMBOLS, or -1. */
+  static int symbol(int key) {
+    switch (key) {
+      case android.view.KeyEvent.KEYCODE_BUTTON_A: return 0;
+      case android.view.KeyEvent.KEYCODE_BUTTON_B: return 1;
+      case android.view.KeyEvent.KEYCODE_BUTTON_X: return 2;
+      case android.view.KeyEvent.KEYCODE_BUTTON_Y: return 3;
+      case android.view.KeyEvent.KEYCODE_DPAD_UP: return 4;
+      case android.view.KeyEvent.KEYCODE_DPAD_DOWN: return 5;
+      case android.view.KeyEvent.KEYCODE_DPAD_LEFT: return 6;
+      case android.view.KeyEvent.KEYCODE_DPAD_RIGHT: return 7;
+      case android.view.KeyEvent.KEYCODE_BUTTON_L1: return 8;
+      case android.view.KeyEvent.KEYCODE_BUTTON_R1: return 9;
+      default: return -1;
+    }
+  }
+
   static final long VALID_MS = 10 * 60 * 1000;
   /** Long enough for port guessing when one side is on mobile data. */
   private static final long PUNCH_MS = 20000;

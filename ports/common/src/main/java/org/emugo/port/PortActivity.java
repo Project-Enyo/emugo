@@ -92,6 +92,8 @@ public abstract class PortActivity extends Activity {
   public static final String EXTRA_PLAYER = "org.emugo.port.PLAYER";
   /** To EmuGo!: the menu opens at Play together. */
   public static final String EXTRA_PLAY_TOGETHER = "org.emugo.port.PLAY_TOGETHER";
+  /** To EmuGo!: what the player is about to be, like EXTRA_PLAYER; 0 if that is open. */
+  public static final String EXTRA_ROLE = "org.emugo.port.ROLE";
 
   private static final String TAG = "EmuGo-port", EMUGO = "org.emugo.frontend";
   private static final int MENU = 1;
@@ -213,9 +215,27 @@ public abstract class PortActivity extends Activity {
    */
   protected void playerChanged(int player) {}
 
+  /**
+   * Whether the game goes on behind EmuGo!'s menu, because others play along and would lose it.
+   * Then goOnBehindMenu() is called instead of setPaused(true), and setPaused(false) afterwards.
+   */
+  protected boolean goesOnBehindMenu() {
+    return false;
+  }
+
+  protected void goOnBehindMenu() {}
+
+  private volatile int role;
+
+  /** The game knows what the player is about to be (see EXTRA_ROLE), on any thread. */
+  protected final void playAs(int role) {
+    this.role = role;
+  }
+
   /** Opens EmuGo!'s menu at Play together, on any thread. */
   protected final void playTogether() {
-    runOnUiThread(() -> openMenu(true));
+    int as = role; // the game may already be somewhere else when the menu opens
+    runOnUiThread(() -> openMenu(true, as));
   }
 
   /** The game ended by itself, on any thread. */
@@ -335,8 +355,9 @@ public abstract class PortActivity extends Activity {
     if (running) {
       if (!menuOpen) leftScreen = true;
       countPlayed();
-      setPaused(true);
       markPlaying(false);
+      if (menuOpen && goesOnBehindMenu()) return; // it may be saving right now
+      setPaused(true);
       work.execute(this::writeSaves);
     }
   }
@@ -454,18 +475,20 @@ public abstract class PortActivity extends Activity {
   // ---- Game menu ----
   /** EmuGo!'s own menu, which runs over there; the player's choice comes back as a result. */
   private void openMenu() {
-    openMenu(false);
+    openMenu(false, role);
   }
 
-  private void openMenu(boolean playTogether) {
+  private void openMenu(boolean playTogether, int role) {
     if (!running || menuOpen) return;
     menuOpen = true;
-    setPaused(true);
+    if (goesOnBehindMenu()) goOnBehindMenu();
+    else setPaused(true);
     try {
       startActivityForResult(new Intent()
                                  .setClassName(EMUGO, EMUGO + ".PortMenuActivity")
                                  .putExtra(EXTRA_TITLE, getIntent().getStringExtra(EXTRA_TITLE))
                                  .putExtra(EXTRA_PLAY_TOGETHER, playTogether)
+                                 .putExtra(EXTRA_ROLE, role)
                                  .putExtra(EXTRA_PLAYED, takePlayed()),
           MENU, ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
     } catch (RuntimeException e) {

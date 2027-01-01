@@ -66,6 +66,10 @@ final class Ports {
      * 0 for a port that is played alone.
      */
     int udpPort;
+    /** How many can play together, with the host. */
+    int players = 1;
+    /** Whether a friend can be joined in the middle of the game, without starting it again. */
+    boolean joinsInGame;
 
     Port(String title, String folder, String activity, String engine, int version, int guide,
         int gamesDbId, String cover, String romSystem, String... markers) {
@@ -92,7 +96,17 @@ final class Ports {
 
     /** The game can be played with someone else; see ports/README.md. */
     Port together(int udpPort) {
+      return together(udpPort, 2);
+    }
+
+    Port together(int udpPort, int players) {
       this.udpPort = udpPort;
+      this.players = players;
+      return this;
+    }
+
+    Port joinsInGame() {
+      joinsInGame = true;
       return this;
     }
 
@@ -115,17 +129,17 @@ final class Ports {
           R.string.port_guide_mario64, 216, "216-1.jpg", "n64", "635A2BFF8B022326", "4EAA3D0E74757C24"),
       new Port("Stardew Valley", "stardew", "StardewActivity", ".NET, SDL & OpenAL Soft", 1,
           R.string.port_guide_stardew, 35320, "35320-1.jpg", null, "Stardew Valley.dll")
-          .together(24642),
+          .together(24642, 8).joinsInGame(),
       new Port("Hollow Knight: Silksong", "silksong", "SilksongActivity", "Unity, from your own package", 1,
           R.string.port_guide_silksong, 101643, "101643-1.jpg", null,
           "Hollow Knight Silksong_Data/globalgamemanagers"),
       new Port("Luka und das geheimnisvolle Silberpferd", "luka", "LukaActivity", "ReLuka", 1,
           R.string.port_guide_luka, 0, null, null, "media/media.cfg", "Luka.exe"),
       // Europe, US and Japan.
-      new Port("Animal Crossing: Wild World", "wildworld", "WildWorldActivity", "melonDS", 2,
+      new Port("Animal Crossing: Wild World", "wildworld", "WildWorldActivity", "melonDS", 3,
           R.string.port_guide_wildworld, 0,
           "https://emugo.koyu.space/ports/wildworld.jpg", "nds", "ADMP", "ADME", "ADMJ")
-          .renamed("Animal Crossing: Wild World Deluxe"),
+          .renamed("Animal Crossing: Wild World Deluxe").together(24644, 4).joinsInGame(),
       // The template for new ports; it needs no files.
       new Port("Demo", "demo", "DemoActivity", "SDL", 1, R.string.port_guide_demo, 0,
           null, null).together(24643)};
@@ -546,7 +560,7 @@ final class Ports {
     PortLink link = null;
     if (session != null) {
       try {
-        link = PortLink.start(activity, session, port.udpPort, null);
+        link = PortLink.start(activity, session, port, null);
       } catch (IOException e) {
         session.leave();
         NetJoin.endWifi();

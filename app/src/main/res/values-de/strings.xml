@@ -375,8 +375,13 @@
     <string name="play_together_detail">Jemand in der Nähe tritt auf dem eigenen Gerät über Start > Spiel beitreten bei. Das Spiel muss dort nicht vorhanden sein; es wird bei Bedarf geschickt und nur im Arbeitsspeicher gehalten.</string>
     <string name="nearby_wifi_direct">In der Nähe (Wi-Fi Direct)</string>
     <string name="leave_session">Sitzung verlassen</string>
+    <string name="let_someone_else_join">Noch jemanden mitspielen lassen</string>
+    <string name="friend_plays_x">Dort läuft %1$s. Das geht über Start &gt; Spiel beitreten.</string>
     <string name="controllers">Controller</string>
     <string name="wifi_direct_unavailable">Wi-Fi Direct ist nicht verfügbar. Schalte WLAN ein und versuche es erneut.</string>
+    <string name="wifi_is_off_title">WLAN ist aus</string>
+    <string name="wifi_is_off">Zum Spielen in der Nähe muss WLAN eingeschaltet sein. Eine Verbindung mit einem Netz ist nicht nötig.</string>
+    <string name="turn_on_wifi">WLAN einschalten</string>
     <string name="nearby_permission_needed">EmuGo! braucht Zugriff auf Geräte in der Nähe und den Standort, um Spiele in der Nähe zu finden. Der Standort wird nur für die WLAN-Suche genutzt.</string>
     <string name="getting_ready">Wird vorbereitet</string>
     <string name="waiting_for_player">Warte auf einen Mitspieler</string>
@@ -402,11 +407,12 @@
     <string name="remove_player_two">Spieler 2 freigeben</string>
     <string name="join_game">Spiel beitreten</string>
     <string name="looking_for_players">Suche Spiele in der Nähe…</string>
+    <string name="location_is_off">Suche Spiele in der Nähe… Erscheint keins, schalte in den Android-Einstellungen den Standort ein.</string>
     <string name="choose_a_game_to_join">Wähle ein Spiel zum Beitreten.</string>
     <string name="waiting_to_be_let_in">Warte auf Einlass</string>
     <string name="x_decides_who_joins">%1$s entscheidet, wer mitspielt.</string>
     <string name="different_version">Das andere Gerät hat eine andere EmuGo!-Version.</string>
-    <string name="host_busy">Dieses Spiel hat schon einen zweiten Spieler.</string>
+    <string name="host_busy">In dem Spiel ist gerade kein Platz für weitere Mitspieler.</string>
     <string name="join_refused">Du wurdest nicht eingelassen.</string>
     <string name="you_need_x">Du brauchst %1$s, um mitzuspielen.</string>
     <string name="receiving_game">Spiel wird empfangen</string>
@@ -418,6 +424,7 @@
     <string name="your_code">Dein Code</string>
     <string name="your_code_detail">Auf dem anderen Gerät: Start > Spiel beitreten > Code eingeben, dann diese Tasten drücken. Der Code gilt für einen Mitspieler und zehn Minuten.</string>
     <string name="delete_hold_to_cancel">Löschen · halten zum Abbrechen</string>
+    <string name="delete_hold_to_go_back">Löschen · halten für Zurück</string>
     <string name="hold_to_cancel">Halten zum Abbrechen</string>
     <string name="enter_a_code">Code eingeben</string>
     <string name="enter_a_code_detail">Mit jemandem online spielen</string>

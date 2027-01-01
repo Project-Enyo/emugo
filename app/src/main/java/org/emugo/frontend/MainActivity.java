@@ -664,7 +664,9 @@ public class MainActivity extends Activity {
       body.removeAllViews();
       title(R.string.join_game);
       row(R.string.enter_a_code, R.string.enter_a_code_detail, () -> enterCode());
-      message(offers.isEmpty() ? R.string.looking_for_players : R.string.choose_a_game_to_join);
+      message(offers.isEmpty() ? NetJoin.nobodyYet(MainActivity.this) : R.string.choose_a_game_to_join);
+      if (!WifiDirect.on(MainActivity.this))
+        row(R.string.turn_on_wifi, "", () -> WifiDirect.showSwitch(MainActivity.this));
       for (WifiDirect.Offer offer : offers) {
         String game = offer.game == null || offer.game.isEmpty() ? ""
             : offer.game + (offer.system == null || offer.system.isEmpty() ? ""
@@ -781,7 +783,7 @@ public class MainActivity extends Activity {
           new ControllerGlyph(this, ControllerGlyph.printed(library, Online.SYMBOLS[i]), muted);
       button.setFocusable(false);
       button.setOnClickListener(v -> codeDigit(digit));
-      LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(dp(30), dp(30));
+      LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(CodeView.side(this), CodeView.side(this));
       buttonParams.leftMargin = buttonParams.rightMargin = dp(3);
       pad.addView(button, buttonParams);
     }
@@ -833,17 +835,7 @@ public class MainActivity extends Activity {
       return true;
     }
     if (!down || event.getRepeatCount() > 0) return true;
-    int digit = key == KeyEvent.KEYCODE_BUTTON_A ? 0
-        : key == KeyEvent.KEYCODE_BUTTON_B         ? 1
-        : key == KeyEvent.KEYCODE_BUTTON_X         ? 2
-        : key == KeyEvent.KEYCODE_BUTTON_Y         ? 3
-        : key == KeyEvent.KEYCODE_DPAD_UP          ? 4
-        : key == KeyEvent.KEYCODE_DPAD_DOWN        ? 5
-        : key == KeyEvent.KEYCODE_DPAD_LEFT        ? 6
-        : key == KeyEvent.KEYCODE_DPAD_RIGHT       ? 7
-        : key == KeyEvent.KEYCODE_BUTTON_L1        ? 8
-        : key == KeyEvent.KEYCODE_BUTTON_R1        ? 9
-                                                   : -1;
+    int digit = Online.symbol(key);
     if (digit >= 0) codeDigit(digit);
     return true;
   }

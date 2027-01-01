@@ -16,8 +16,8 @@ public class PortHostActivity extends Activity {
   /** The newest one of this process; it may be finishing. */
   static PortHostActivity latest;
   static final String EXTRA_GUEST = "guest";
-  /** The session of this game while it is played together, or null. */
-  PortLink link;
+  /** The sessions of this game while it is played together; those of the next one are not its own. */
+  final java.util.List<PortLink> links = new java.util.ArrayList<>();
   /** The player chose Join a friend: Home's join screen follows instead of the library. */
   boolean joinNext;
 
@@ -30,7 +30,8 @@ public class PortHostActivity extends Activity {
   protected void onCreate(Bundle state) {
     super.onCreate(state);
     latest = this;
-    if (getIntent().getBooleanExtra(EXTRA_GUEST, false)) link = PortLink.current;
+    if (getIntent().getBooleanExtra(EXTRA_GUEST, false) && PortLink.current != null)
+      links.add(PortLink.current);
     org.emugo.shared.Splash.skip(this);
     setTaskDescription(new ActivityManager.TaskDescription(getIntent().getStringExtra(EXTRA_TITLE)));
     if (state != null) return; // the game is already running above
@@ -59,7 +60,8 @@ public class PortHostActivity extends Activity {
   @Override
   protected void onDestroy() {
     if (latest == this) latest = null;
-    if (isFinishing() && link != null) link.leave();
+    if (isFinishing())
+      for (PortLink link : links) link.leave();
     super.onDestroy();
   }
 }

@@ -13,7 +13,7 @@ constexpr uint16_t NOTHING = 0x10;
 constexpr int FIRST = 0x11B, LAST = 0x13F, CORNER = 0x355;
 constexpr uint16_t RIGHT = 0x400, DOWN = 0x800; /* turned the other way */
 
-std::vector<uint8_t> bubble, named, tiles, sprites, signs, controls;
+std::vector<uint8_t> bubble, named, tiles, sprites, signs, controls, signals;
 
 uint16_t cell(const std::vector<uint8_t> &map, int x, int y) { return rom::number(map, (y * SIDE + x) * 2, 2); }
 
@@ -27,6 +27,9 @@ constexpr int BUTTON_TILE = 0x115, BUTTON_REST = 0x117, BUTTON_WIDTH = 24;
 constexpr uint8_t BUTTON_COLORS[] = {15, 14, 15};
 /* What the game is played with, shown after a change: 32 x 16. */
 constexpr Sprite CONTROLS[] = {{BUTTONS, 0x00, {1, 1, 2}}, {PEN, 0x04, {1, 1, 2}}};
+/* How good the connection to others is, in four steps: 16 x 16 each, and the color of its rim. */
+constexpr int SIGNAL_TILE = 0x10;
+constexpr uint8_t SIGNAL_RIMS[] = {8, 8, 11, 9};
 /* The edges of the clock's plate. */
 constexpr int CLOCK_TILES[] = {0x0D, 0x10, 0x12, 0x2D};
 constexpr Sprite SPRITES[] = {{ARROW, 0xC, {6, 2, 7}}, {WHEEL, 0x12, {1, 1, 1}}, {DISC, 0x55, {6, 6, 6}}};
@@ -98,6 +101,8 @@ bool load(const std::vector<uint8_t> &data) {
     sprites = read("ab_all/ab_all_obj_ncg.bin");
     signs = read("a_mes/a_mes_obj_ncg.bin");
     controls = read("ab_all/ab_all_obj_ncg.bin");
+    signals = read("a_mes/a_mes_ten2_obj_ncg.bin");
+    if (signals.size() < (SIGNAL_TILE + 8 + SIDE) * TILE) signals.clear();
     if (controls.size() < 8 * TILE) controls.clear();
     if (signs.size() < (BUTTON_REST + 1) * TILE) signs.clear();
     if (bubble.size() == SIDE * SIDE * 2 && named.size() == bubble.size() && tiles.size() >= (LAST + 1) * TILE &&
@@ -144,6 +149,13 @@ bool find_sprite(const uint8_t *const there[4], int width, int height, melonDS::
             return true;
         }
     }
+    if (const int number = width == 16 ? signal(there[0]) : -1; number >= 0) {
+        shape.Kind = SIGNAL + number;
+        shape.Colors[0] = 2;
+        shape.Colors[1] = SIGNAL_RIMS[number];
+        shape.Colors[2] = 10;
+        return true;
+    }
     if (sprites.empty() || width != 16) return false;
     for (const Sprite &sprite : SPRITES) {
         bool same = true;
@@ -154,6 +166,13 @@ bool find_sprite(const uint8_t *const there[4], int width, int height, melonDS::
         return true;
     }
     return false;
+}
+
+int signal(const uint8_t *tile) {
+    if (signals.empty()) return -1;
+    for (int i = 0; i < 4; i++)
+        if (memcmp(tile, &signals[(SIGNAL_TILE + i * 2) * TILE], TILE) == 0) return i;
+    return -1;
 }
 
 bool is_clock(const uint8_t *tile) {

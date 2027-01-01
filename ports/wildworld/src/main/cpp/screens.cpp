@@ -89,6 +89,7 @@ bool on_button;    /* the stylus is on what it stands for */
 bool save_wanted, feather_finger; /* that one is on it */
 /* The feather is to the left of it, this far. Fingers need some room around both. */
 constexpr float FEATHER = 26, ROOM = 8, BETWEEN = 1;
+constexpr float SIGNAL_EDGE = 3; /* so far the sign for the connection is from the picture's edges */
 GLuint circle_program;
 GLint circle_place_at, circle_at;
 GLuint taxi_program;
@@ -187,7 +188,7 @@ precision highp float;
 uniform float time, light, dot_size; // in seconds; from 0 to 1; one of the display's pixels
 in vec2 at;
 out vec4 color;
-vec4 all;
+vec4 seen;
 float Box(vec2 p, vec2 half_size, float r) {
     vec2 d = abs(p) - half_size + r;
     return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
@@ -198,7 +199,7 @@ float Join(float a, float b, float k) {
 }
 void Paint(float d, vec3 c, float much) {
     float a = clamp(0.5 - d / dot_size, 0.0, 1.0) * much;
-    all = vec4(mix(all.rgb, c, a), a + all.a * (1.0 - a));
+    seen = vec4(mix(seen.rgb, c, a), a + seen.a * (1.0 - a));
 }
 void Wheel(vec2 p) {
     Paint(length(p) - 0.2, vec3(0.13, 0.11, 0.12), 1.0);
@@ -213,7 +214,7 @@ void Wheel(vec2 p) {
 void main() {
     vec2 p = vec2(mix(-2.6, 1.3, at.x), mix(1.05, -0.5, at.y));
     const vec3 BROWN = vec3(0.45, 0.25, 0.19), DEEP = vec3(0.33, 0.17, 0.14), CREAM = vec3(0.96, 0.92, 0.82);
-    all = vec4(CREAM, 0.0);
+    seen = vec4(CREAM, 0.0);
     /* the clouds, the oldest first */
     for (int i = 4; i >= 0; i--) {
         float number = floor(time * 1.5) - float(i), age = (fract(time * 1.5) + float(i)) / 5.0;
@@ -268,7 +269,7 @@ void main() {
         Paint(max(length(p - hub) - 0.27, -(p.y - hub.y) - 0.02), vec3(0.2, 0.1, 0.09), 1.0);
         Wheel(p - hub);
     }
-    color = vec4(all.rgb * all.a, all.a) * light;
+    color = vec4(seen.rgb * seen.a, seen.a) * light;
 }
 )";
 /* Pixels stay sharp, with a soft edge as wide as one pixel of the display. */
@@ -801,6 +802,10 @@ void main() {
         return;
     }
     float there = texture(font, at).r * own.w;
+    if (own.z < -1.5) {
+        color = vec4(vec3(own.z < -2.5 ? 0.03 : 0.97) * there, there);
+        return;
+    }
     ivec3 pixel = ivec3(floor(vec3(clamp(from.x, own.x, own.y), from.yz)));
     /* Something in front of it, such as a menu, is on another layer. */
     if (own.z >= 0.0 && (int(texelFetch(colors, ivec3(floor(from)), 0).a * 255.0 + 0.5) & 63) != int(own.z + 0.5)) discard;
@@ -1671,6 +1676,10 @@ Rect draw_shapes(const Rect rects[2], const bool is_wide[2], int w, int h) {
         const float unit = r.h / HEIGHT, beyond = split > 0 || drawing_second ? ceilf(r.y / unit) : 0;
         /* It belongs into the corner. */
         if (is_wide[s.Lower] && (s.Kind == shapes::BUTTONS || s.Kind == shapes::PEN)) r.x -= columns * unit;
+        if (is_wide[s.Lower] && s.Kind >= shapes::SIGNAL && s.Kind < shapes::FILL) {
+            r.x -= (columns - SIGNAL_EDGE) * unit;
+            r.y -= SIGNAL_EDGE * unit;
+        }
         if (s.Kind == shapes::BUTTON || s.Kind == shapes::FEATHER) {
             if (is_wide[s.Lower]) r.x += columns * unit;
             /* It stays at the upper edge. */
@@ -1692,6 +1701,11 @@ Rect draw_shapes(const Rect rects[2], const bool is_wide[2], int w, int h) {
         const float low = is_wide[s.Lower] ? -columns : 0, high = is_wide[s.Lower] ? WIDTH + columns : WIDTH;
         float clip[] = {std::max<float>(s.Clip[0], low), float(s.Clip[1]), std::min<float>(s.Clip[2], high), float(s.Clip[3])};
         if (!pixels && !redrawn && s.Kind >= shapes::KINDS) continue;
+        if (s.Kind == shapes::FILL) {
+            /* Whatever there is of the display. */
+            clip[1] = -HEIGHT;
+            clip[3] = HEIGHT * 2;
+        }
         if (move_x != 0 || move_y != 0) {
             /* The screen's edges stay where they are, the others go with it. */
             if (clip[0] <= low) clip[0] -= move_x;
@@ -1708,7 +1722,7 @@ Rect draw_shapes(const Rect rects[2], const bool is_wide[2], int w, int h) {
                                  cell.x + cell_u * cell.w, cell.y + cell_v * cell.h, x + columns, y, float(s.Lower),
                                  s.Colors[0][0], s.Colors[0][1], s.Colors[0][2], s.Colors[1][0], s.Colors[1][1], s.Colors[1][2],
                                  s.Colors[2][0], s.Colors[2][1], s.Colors[2][2], s.Alpha, s.Light[0], s.Light[1], 0,
-                                 pixels ? 2.f : redrawn || s.Kind == shapes::WHEEL ? 1.f : 0.f, float(front)};
+                                 pixels ? 2.f : redrawn || s.Kind == shapes::WHEEL || s.Kind == shapes::RESETTI || s.Kind == shapes::BUTTERFLY ? 1.f : 0.f, float(front)};
             static_assert(std::size(out) == FLOATS);
             corners.insert(corners.end(), std::begin(out), std::end(out));
         };
@@ -2444,8 +2458,10 @@ void draw(const Pictures &now_shown, int size, int margin, const Shown &now, con
         before = now;
         title = title_now;
         text = std::move(text_now);
-        flow.update(text.letters);
-        glide.update(text);
+        if (!text.still) {
+            flow.update(text.letters);
+            glide.update(text);
+        }
         keyboard = typing::lay_out(text);
         if (keyboard)
             for (Letter &l : text.letters) l.there = 1;

@@ -98,6 +98,10 @@ final class WifiDirect {
   private BroadcastReceiver receiver;
   private Runnable rediscover;
   private boolean grouped;
+  /** Those with a group in use, in the whole app. */
+  private static final java.util.Set<WifiDirect> inUse = new java.util.HashSet<>();
+  /** The host's announcement. */
+  private WifiP2pDnsSdServiceInfo announcement;
 
   WifiDirect(Context context) {
     this.context = context.getApplicationContext();
@@ -107,6 +111,54 @@ final class WifiDirect {
 
   boolean available() {
     return channel != null;
+  }
+
+  /** Waits for Wi-Fi to be turned on; for the whole app, since there is one switch. */
+  private static BroadcastReceiver wanted;
+
+  static boolean on(Context context) {
+    return context.getSystemService(android.net.wifi.WifiManager.class).isWifiEnabled();
+  }
+
+  /** Wi-Fi Direct needs Wi-Fi to be on, though no network. Runs then once it is. */
+  static void whenOn(android.app.Activity activity, Runnable then) {
+    stopWaiting(activity);
+    android.util.Log.i("EmuGo-net", "Wi-Fi is off, waiting for it");
+    wanted = new BroadcastReceiver() {
+      @Override
+      public void onReceive(Context c, Intent intent) {
+        if (wanted != this
+            || intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, 0)
+                != WifiP2pManager.WIFI_P2P_STATE_ENABLED
+            || !on(c))
+          return;
+        stopWaiting(c);
+        if (!activity.isFinishing() && !activity.isDestroyed()) then.run();
+      }
+    };
+    activity.getApplicationContext().registerReceiver(
+        wanted, new IntentFilter(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION));
+  }
+
+  /** Android's switch for Wi-Fi; apps cannot turn it on themselves. */
+  static void showSwitch(android.app.Activity activity) {
+    for (String action : new String[] {android.provider.Settings.Panel.ACTION_WIFI,
+             android.provider.Settings.ACTION_WIFI_SETTINGS})
+      try {
+        activity.startActivity(new Intent(action));
+        return;
+      } catch (android.content.ActivityNotFoundException ignored) {
+      }
+  }
+
+  /** Whoever wanted Wi-Fi to be on does not any more. */
+  static void stopWaiting(Context context) {
+    if (wanted == null) return;
+    try {
+      context.getApplicationContext().unregisterReceiver(wanted);
+    } catch (IllegalArgumentException ignored) {
+    }
+    wanted = null;
   }
 
   private static final WifiP2pManager.ActionListener IGNORE = new WifiP2pManager.ActionListener() {
@@ -148,7 +200,7 @@ final class WifiDirect {
       private void create() {
         manager.createGroup(channel, config, new WifiP2pManager.ActionListener() {
           public void onSuccess() {
-            grouped = true;
+            setGrouped(true);
             Map<String, String> record = new HashMap<>();
             record.put("h", trim(hostName));
             record.put("g", trim(game));
@@ -157,9 +209,8 @@ final class WifiDirect {
             record.put("p", passphrase);
             record.put("o", String.valueOf(port));
             manager.clearLocalServices(channel, IGNORE);
-            manager.addLocalService(channel,
-                WifiP2pDnsSdServiceInfo.newInstance("EmuGo", SERVICE, record), IGNORE);
-            keepDiscoverable();
+            announcement = WifiP2pDnsSdServiceInfo.newInstance("EmuGo", SERVICE, record);
+            announceAgain();
             done.accept(true);
           }
 
@@ -169,6 +220,13 @@ final class WifiDirect {
         });
       }
     });
+  }
+
+  /** Host: others can find the group, also again after sessionStarted(). */
+  void announceAgain() {
+    stopDiscovery();
+    manager.addLocalService(channel, announcement, IGNORE);
+    keepDiscoverable();
   }
 
   /** The frequency of the Wi-Fi network this device is connected to, or 0. */
@@ -236,7 +294,10 @@ final class WifiDirect {
         main.postDelayed(this, 12000);
       }
     };
-    rediscover.run();
+    Runnable search = rediscover;
+    dropLeftover(() -> {
+      if (rediscover == search) search.run(); // not stopped meanwhile
+    });
   }
 
   /** The join in progress: done, and its give-up timer. */
@@ -279,7 +340,7 @@ final class WifiDirect {
           finished[0] = true;
           main.removeCallbacks(timeout);
           unregister();
-          grouped = true;
+          setGrouped(true);
           listener.onConnected(info.groupOwnerAddress, offer.port);
         });
       }
@@ -288,8 +349,41 @@ final class WifiDirect {
         receiver, new IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION));
     joinFinished = finished;
     joinTimeout = timeout;
-    connect(config, finished, timeout, 1);
     main.postDelayed(timeout, 20000);
+    dropLeftover(() -> {
+      if (!finished[0]) connect(config, finished, timeout, 1);
+    });
+  }
+
+  private void setGrouped(boolean now) {
+    grouped = now;
+    if (now) inUse.add(this);
+    else inUse.remove(this);
+  }
+
+  /**
+   * An EmuGo! that was ended while it hosted leaves its group behind, and with that Android shows
+   * no other host and joins none. Groups in use and those of other apps stay.
+   */
+  @SuppressLint("MissingPermission")
+  private void dropLeftover(Runnable then) {
+    manager.requestGroupInfo(channel, group -> {
+      String name = group == null ? null : group.getNetworkName();
+      if (name == null || !inUse.isEmpty() || !GROUP.matcher(name).matches()) {
+        then.run();
+        return;
+      }
+      android.util.Log.i("EmuGo-net", "removing a group left behind");
+      manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
+        public void onSuccess() {
+          then.run();
+        }
+
+        public void onFailure(int reason) {
+          then.run();
+        }
+      });
+    });
   }
 
   /**
@@ -492,7 +586,7 @@ final class WifiDirect {
     manager.clearLocalServices(channel, IGNORE);
     manager.clearServiceRequests(channel, IGNORE);
     if (grouped) manager.removeGroup(channel, IGNORE);
-    grouped = false;
+    setGrouped(false);
   }
 
   /** The permission Wi-Fi Direct needs on this Android version. */

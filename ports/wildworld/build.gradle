@@ -11,8 +11,8 @@ android {
         minSdk 29
         targetSdk 35
         // Raise it for each release: EmuGo! offers the newest one it finds. See ports/README.md.
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
         ndk { abiFilters 'arm64-v8a' }
         // Also for a debug build: without optimisation the game would be far too slow.
         externalNativeBuild { cmake { targets 'emugo_wildworld'; arguments '-DCMAKE_BUILD_TYPE=Release', "-DCOUNT_CALLS=${project.hasProperty('countCalls')}" } }

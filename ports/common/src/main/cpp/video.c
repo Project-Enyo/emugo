@@ -27,7 +27,7 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
  * are the same: a game may close its window and open another on the same screen. */
 static void *wanted;
 static int width, height;
-static bool paused, quitting, idle = true, drawn;
+static bool paused, behind, quitting, idle = true, drawn;
 #define AT_REST {0, 0, 0, 0, SDL_JOYSTICK_AXIS_MIN, SDL_JOYSTICK_AXIS_MIN}
 static uint32_t pad_buttons[PADS];
 static int16_t pad_axes[PADS][PAD_AXES] = {AT_REST, AT_REST, AT_REST, AT_REST};
@@ -51,6 +51,7 @@ static bool vulkan; /* the game draws by itself */
 static void (*vulkan_release)(void *);
 static void *vulkan_user;
 static bool dropped; /* the surface, since the last picture */
+static Uint32 last_unseen; /* picture */
 
 static void release_window(void *window) {
 #ifndef EMUGO_OFFSCREEN
@@ -60,14 +61,14 @@ static void release_window(void *window) {
 #endif
 }
 
-/* Waits until the game stands still, but not for ever. Holds the lock. Before its first picture the
- * game is loading, and does not stop. */
+/* Waits until the game stands still, or, if it goes on without one, has let go of the surface. But not for ever. Holds
+ * the lock. Before its first picture the game is loading, and does not stop. */
 static void await_idle(void) {
     if (!drawn) return;
     struct timespec until;
     clock_gettime(CLOCK_REALTIME, &until);
     until.tv_sec += 2;
-    while (!idle)
+    while (!idle && (paused || !behind || shown))
         if (pthread_cond_timedwait(&changed, &lock, &until) == ETIMEDOUT) return;
 }
 
@@ -91,6 +92,13 @@ void port_pause(bool value) {
     paused = value;
     pthread_cond_broadcast(&changed);
     if (value) await_idle();
+    pthread_mutex_unlock(&lock);
+}
+
+void port_behind_menu(bool value) {
+    pthread_mutex_lock(&lock);
+    behind = value && !vulkan;
+    pthread_cond_broadcast(&changed);
     pthread_mutex_unlock(&lock);
 }
 
@@ -155,6 +163,23 @@ static bool make_surface(_THIS) {
     return true;
 }
 
+/* Goes on with the surface there is, or without one. Holds the lock. */
+static void go_on_behind(_THIS) {
+    if (shown == wanted && (wanted || last_unseen)) return;
+    if (shown) drop_surface(_this);
+    if (wanted) {
+        if (!make_surface(_this)) SDL_Log("No surface: %s", SDL_GetError());
+        last_unseen = 0;
+    } else {
+        SDL_EGL_MakeCurrent(_this, EGL_NO_SURFACE, context);
+        last_unseen = SDL_GetTicks();
+    }
+    if (port_audio_quiet) port_audio_quiet(!wanted);
+    pthread_cond_broadcast(&changed);
+}
+
+bool port_unseen(void) { return last_unseen != 0; }
+
 static void end_audio(void) {
     static bool done;
     if (!done) port_audio_end();
@@ -165,6 +190,10 @@ static void end_audio(void) {
 static void gate(_THIS) {
     pthread_mutex_lock(&lock);
     bool ending = quitting, go_on = !paused && wanted && wanted == shown;
+    if (!ending && !paused && behind) {
+        go_on_behind(_this);
+        go_on = true;
+    }
     pthread_mutex_unlock(&lock);
     if (ending) {
         end_audio();
@@ -175,14 +204,17 @@ static void gate(_THIS) {
     pthread_mutex_lock(&lock);
     while (!quitting) {
         if (shown && shown != wanted) drop_surface(_this);
-        if (!paused && wanted) break;
+        if (!paused && (wanted || behind)) break;
         idle = true;
         pthread_cond_broadcast(&changed);
         pthread_cond_wait(&changed, &lock);
     }
     if (!quitting) {
         idle = false;
-        if (!shown && !make_surface(_this)) SDL_Log("No surface: %s", SDL_GetError());
+        last_unseen = 0;
+        if (port_audio_quiet) port_audio_quiet(false);
+        if (behind) go_on_behind(_this);
+        else if (!shown && !make_surface(_this)) SDL_Log("No surface: %s", SDL_GetError());
     } else if (surface == EGL_NO_SURFACE && context) {
         SDL_EGL_MakeCurrent(_this, EGL_NO_SURFACE, context);
     }
@@ -271,6 +303,11 @@ static void after_picture(_THIS) {
 
 static int swap_window(_THIS, SDL_Window *window) {
     int result = surface != EGL_NO_SURFACE ? SDL_EGL_SwapBuffers(_this, surface) : 0;
+    if (last_unseen) { /* nothing else makes it wait for the next picture */
+        Uint32 now = SDL_GetTicks(), due = last_unseen + 16;
+        if (due > now) SDL_Delay(due - now);
+        last_unseen = SDL_GetTicks();
+    }
     after_picture(_this);
     return result;
 }

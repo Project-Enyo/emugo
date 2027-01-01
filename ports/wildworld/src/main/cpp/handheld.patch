@@ -21,10 +21,10 @@ index c64bad1..059261a 100644
      struct sigaction* oldSa;
      if (sig == SIGSEGV)
 diff --git a/src/GPU2D_OpenGL.cpp b/src/GPU2D_OpenGL.cpp
-index 48c1ee0..7064e5e 100644
+index 48c1ee0..77bc973 100644
 --- a/src/GPU2D_OpenGL.cpp
 +++ b/src/GPU2D_OpenGL.cpp
-@@ -18,7 +18,10 @@
+@@ -18,12 +18,18 @@
  
  #include <assert.h>
  #include "GPU_OpenGL.h"
@@ -35,7 +35,15 @@ index 48c1ee0..7064e5e 100644
  #include "GPU.h"
  #include "GPU3D.h"
  
-@@ -81,7 +84,7 @@ bool GLRenderer2D::InitShaders()
+ namespace melonDS
+ {
++
++// The clock is at the lower edge, or above what players say to each other.
++static constexpr int CLOCK_TOP = 112;
+ using Platform::Log;
+ using Platform::LogLevel;
+ 
+@@ -81,7 +87,7 @@ bool GLRenderer2D::InitShaders()
                                                k2DCompositorVS, k2DCompositorFS,
                                                "2DCompositorShader",
                                                {{"vPosition", 0}},
@@ -44,7 +52,7 @@ index 48c1ee0..7064e5e 100644
          return false;
  
      // set up uniforms
-@@ -97,6 +100,8 @@ bool GLRenderer2D::InitShaders()
+@@ -97,6 +103,8 @@ bool GLRenderer2D::InitShaders()
      glUniformBlockBinding(LayerPreShader, uniloc, 20);
  
      LayerPreCurBGULoc = glGetUniformLocation(LayerPreShader, "uCurBG");
@@ -53,7 +61,7 @@ index 48c1ee0..7064e5e 100644
  
  
      glUseProgram(SpritePreShader);
-@@ -106,6 +111,9 @@ bool GLRenderer2D::InitShaders()
+@@ -106,6 +114,9 @@ bool GLRenderer2D::InitShaders()
      uniloc = glGetUniformLocation(SpritePreShader, "PalTex");
      glUniform1i(uniloc, 1);
  
@@ -63,7 +71,7 @@ index 48c1ee0..7064e5e 100644
      uniloc = glGetUniformBlockIndex(SpritePreShader, "ubSpriteConfig");
      glUniformBlockBinding(SpritePreShader, uniloc, 21);
  
-@@ -154,6 +162,15 @@ bool GLRenderer2D::InitShaders()
+@@ -154,6 +165,15 @@ bool GLRenderer2D::InitShaders()
      glUniformBlockBinding(CompositorShader, uniloc, 23);
  
      CompositorScaleULoc = glGetUniformLocation(CompositorShader, "uScaleFactor");
@@ -79,7 +87,7 @@ index 48c1ee0..7064e5e 100644
  
      // generate mosaic lookup texture
  
-@@ -189,8 +206,17 @@ bool GLRenderer2D::InitShaders(GLRenderer2D& other)
+@@ -189,8 +209,17 @@ bool GLRenderer2D::InitShaders(GLRenderer2D& other)
      CompositorShader = other.CompositorShader;
  
      LayerPreCurBGULoc = other.LayerPreCurBGULoc;
@@ -97,7 +105,7 @@ index 48c1ee0..7064e5e 100644
  
      MosaicTex = other.MosaicTex;
  
-@@ -383,6 +409,15 @@ GLRenderer2D::~GLRenderer2D()
+@@ -383,6 +412,15 @@ GLRenderer2D::~GLRenderer2D()
  
      glDeleteTextures(22, AllBGLayerTex);
      glDeleteFramebuffers(22, AllBGLayerFB);
@@ -113,7 +121,7 @@ index 48c1ee0..7064e5e 100644
  
      glDeleteTextures(1, &SpriteTex);
      glDeleteFramebuffers(1, &SpriteFB);
-@@ -393,6 +428,22 @@ GLRenderer2D::~GLRenderer2D()
+@@ -393,6 +431,22 @@ GLRenderer2D::~GLRenderer2D()
  
      glDeleteTextures(1, &OutputTex);
      glDeleteFramebuffers(1, &OutputFB);
@@ -136,7 +144,7 @@ index 48c1ee0..7064e5e 100644
  
      glDeleteBuffers(1, &ScanlineConfigUBO);
      glDeleteBuffers(1, &SpriteScanlineConfigUBO);
-@@ -402,6 +453,16 @@ GLRenderer2D::~GLRenderer2D()
+@@ -402,6 +456,16 @@ GLRenderer2D::~GLRenderer2D()
  void GLRenderer2D::Reset()
  {
      memset(BGLayerFB, 0, sizeof(BGLayerFB));
@@ -153,7 +161,7 @@ index 48c1ee0..7064e5e 100644
      memset(BGLayerTex, 0, sizeof(BGLayerTex));
  
      memset(&LayerConfig, 0, sizeof(LayerConfig));
-@@ -449,13 +510,15 @@ void GLRenderer2D::PostSavestate()
+@@ -449,13 +513,15 @@ void GLRenderer2D::PostSavestate()
  }
  
  
@@ -172,7 +180,7 @@ index 48c1ee0..7064e5e 100644
      ScreenH = 192 * scale;
  
      const GLenum fbassign2[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-@@ -475,12 +538,37 @@ void GLRenderer2D::SetScaleFactor(int scale)
+@@ -475,12 +541,37 @@ void GLRenderer2D::SetScaleFactor(int scale)
      glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, OBJDepthTex, 0);
      glDrawBuffers(2, fbassign2);
  
@@ -211,7 +219,7 @@ index 48c1ee0..7064e5e 100644
  }
  
  
-@@ -514,10 +602,33 @@ bool GLRenderer2D::IsScreenOn()
+@@ -514,10 +605,33 @@ bool GLRenderer2D::IsScreenOn()
  }
  
  
@@ -245,7 +253,7 @@ index 48c1ee0..7064e5e 100644
      // check if any 'critical' registers were modified
  
      u32 dispcnt_diff;
-@@ -529,6 +640,7 @@ void GLRenderer2D::UpdateAndRender(int line)
+@@ -529,6 +643,7 @@ void GLRenderer2D::UpdateAndRender(int line)
      for (int layer = 0; layer < 4; layer++)
          bgcnt_diff[layer] = GPU2D.BGCnt[layer] ^ BGCnt[layer];
  
@@ -253,7 +261,7 @@ index 48c1ee0..7064e5e 100644
      u8 layer_pre_dirty = 0;
      bool comp_dirty = false;
      bool screenon = IsScreenOn();
-@@ -559,10 +671,10 @@ void GLRenderer2D::UpdateAndRender(int line)
+@@ -559,10 +674,10 @@ void GLRenderer2D::UpdateAndRender(int line)
              comp_dirty = true;
      }
  
@@ -267,7 +275,7 @@ index 48c1ee0..7064e5e 100644
          comp_dirty = true;
  
      // check if VRAM was modified, and flatten it as needed
-@@ -598,6 +710,9 @@ void GLRenderer2D::UpdateAndRender(int line)
+@@ -598,6 +713,9 @@ void GLRenderer2D::UpdateAndRender(int line)
          }
      }
  
@@ -277,7 +285,7 @@ index 48c1ee0..7064e5e 100644
      // for each layer, check if the VRAM and palettes involved are dirty
  
      for (int layer = 0; layer < 4; layer++)
-@@ -623,7 +738,10 @@ void GLRenderer2D::UpdateAndRender(int line)
+@@ -623,7 +741,10 @@ void GLRenderer2D::UpdateAndRender(int line)
                  dirty = bgDirty.CheckRange(rstart, rcount);
  
              if (dirty)
@@ -288,7 +296,7 @@ index 48c1ee0..7064e5e 100644
          }
  
          auto& cfg = LayerConfig.uBGConfig[layer];
-@@ -646,11 +764,14 @@ void GLRenderer2D::UpdateAndRender(int line)
+@@ -646,11 +767,14 @@ void GLRenderer2D::UpdateAndRender(int line)
      if (Parent.NeedPartialRender)
          comp_dirty = true;
  
@@ -304,7 +312,7 @@ index 48c1ee0..7064e5e 100644
      }
  
      // if needed, composite the previous screen section
-@@ -739,12 +860,40 @@ void GLRenderer2D::UpdateAndRender(int line)
+@@ -739,12 +863,40 @@ void GLRenderer2D::UpdateAndRender(int line)
  
      GPU.PaletteDirty &= ~palmask;
  
@@ -346,7 +354,7 @@ index 48c1ee0..7064e5e 100644
          glDisable(GL_DEPTH_TEST);
          glDisable(GL_STENCIL_TEST);
          glDisable(GL_BLEND);
-@@ -760,22 +909,32 @@ void GLRenderer2D::UpdateAndRender(int line)
+@@ -760,22 +912,32 @@ void GLRenderer2D::UpdateAndRender(int line)
  
          for (int layer = 0; layer < 4; layer++)
          {
@@ -383,7 +391,7 @@ index 48c1ee0..7064e5e 100644
  
          glActiveTexture(GL_TEXTURE0);
          glBindTexture(GL_TEXTURE_2D, VRAMTex_OBJ);
-@@ -918,7 +1077,16 @@ void GLRenderer2D::UpdateScanlineConfig(int line)
+@@ -918,7 +1080,16 @@ void GLRenderer2D::UpdateScanlineConfig(int line)
          cfg.BGMosaicEnable[3] = false;
  
      u16* pal = (u16*)&GPU.Palette[GPU2D.Num ? 0x400 : 0];
@@ -401,7 +409,7 @@ index 48c1ee0..7064e5e 100644
  
      // mosaic
  
-@@ -1296,6 +1464,8 @@ void GLRenderer2D::UpdateOAM(int ystart, int yend)
+@@ -1296,6 +1467,8 @@ void GLRenderer2D::UpdateOAM(int ystart, int yend)
      int captureinfo[16];
      GPU2D.GetCaptureInfo_OBJ(captureinfo);
  
@@ -410,7 +418,7 @@ index 48c1ee0..7064e5e 100644
      for (int i = 0; i < 32; i++)
      {
          s16* rotscale = (s16*)&oam[(i * 16) + 3];
-@@ -1367,15 +1537,51 @@ void GLRenderer2D::UpdateOAM(int ystart, int yend)
+@@ -1367,15 +1540,51 @@ void GLRenderer2D::UpdateOAM(int ystart, int yend)
                  continue;
          }
  
@@ -447,7 +455,7 @@ index 48c1ee0..7064e5e 100644
          }
  
 +        // The clock belongs into the corner, which is further away. There its sprites are marked with a mode of their own.
-+        const bool corner = sprmode == 0 && !(sprtype & 1) && !(attrib[0] & 0x2000) && (ypos & 0xFF) >= 144 &&
++        const bool corner = sprmode == 0 && !(sprtype & 1) && !(attrib[0] & 0x2000) && (ypos & 0xFF) >= CLOCK_TOP &&
 +            (ypos & 0xFF) < 192 && ((clock >> (attrib[2] >> 12)) & 1);
 +        if (corner)
 +        {
@@ -462,7 +470,7 @@ index 48c1ee0..7064e5e 100644
  
          sprcfg.Position[0] = (u32)xpos;
          sprcfg.Position[1] = (u32)ypos;
-@@ -1534,6 +1740,9 @@ void GLRenderer2D::UpdateCompositorConfig()
+@@ -1534,6 +1743,9 @@ void GLRenderer2D::UpdateCompositorConfig()
          CompositorConfig.uBGPrio[layer] = prio;
      }
  
@@ -472,7 +480,7 @@ index 48c1ee0..7064e5e 100644
      CompositorConfig.uEnableOBJ = !!(LayerEnable & (1<<4));
  
      CompositorConfig.uEnable3D = !!(DispCnt & (1<<3));
-@@ -1573,6 +1782,7 @@ void GLRenderer2D::PrerenderSprites()
+@@ -1573,6 +1785,7 @@ void GLRenderer2D::PrerenderSprites()
  
      glUseProgram(SpritePreShader);
  
@@ -480,7 +488,7 @@ index 48c1ee0..7064e5e 100644
      glDisable(GL_DEPTH_TEST);
      glDisable(GL_STENCIL_TEST);
      glDisable(GL_BLEND);
-@@ -1589,7 +1799,18 @@ void GLRenderer2D::PrerenderSprites()
+@@ -1589,7 +1802,18 @@ void GLRenderer2D::PrerenderSprites()
      glBufferSubData(GL_ARRAY_BUFFER, 0, vtxnum * 3 * sizeof(u16), SpritePreVtxData);
  
      glBindVertexArray(SpritePreVtxArray);
@@ -499,7 +507,7 @@ index 48c1ee0..7064e5e 100644
  }
  
  void GLRenderer2D::PrerenderLayer(int layer)
-@@ -1599,8 +1820,16 @@ void GLRenderer2D::PrerenderLayer(int layer)
+@@ -1599,8 +1823,16 @@ void GLRenderer2D::PrerenderLayer(int layer)
      if (cfg.Type >= 6)
          return;
  
@@ -517,7 +525,7 @@ index 48c1ee0..7064e5e 100644
  
      glUniform1i(LayerPreCurBGULoc, layer);
  
-@@ -1613,12 +1842,66 @@ void GLRenderer2D::PrerenderLayer(int layer)
+@@ -1613,12 +1845,66 @@ void GLRenderer2D::PrerenderLayer(int layer)
  }
  
  
@@ -587,7 +595,7 @@ index 48c1ee0..7064e5e 100644
  
      glDisable(GL_DEPTH_TEST);
      glDisable(GL_STENCIL_TEST);
-@@ -1636,9 +1919,11 @@ void GLRenderer2D::DoRenderSprites(int line)
+@@ -1636,9 +1922,11 @@ void GLRenderer2D::DoRenderSprites(int line)
      glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, OBJLayerFB);
      glViewport(0, 0, ScreenW, ScreenH);
@@ -600,7 +608,7 @@ index 48c1ee0..7064e5e 100644
  
      glActiveTexture(GL_TEXTURE1);
      glBindTexture(GL_TEXTURE_2D_ARRAY, Parent.CaptureOutput128Tex);
-@@ -1648,6 +1933,12 @@ void GLRenderer2D::DoRenderSprites(int line)
+@@ -1648,6 +1936,12 @@ void GLRenderer2D::DoRenderSprites(int line)
  
      glEnable(GL_SCISSOR_TEST);
      glScissor(0, ystart * ScaleFactor, ScreenW, (yend-ystart) * ScaleFactor);
@@ -613,7 +621,7 @@ index 48c1ee0..7064e5e 100644
  
      // NOTE
      // this requires two passes for mosaic emulation, because mosaic flags get set for
-@@ -1682,7 +1973,33 @@ void GLRenderer2D::DoRenderSprites(int line)
+@@ -1682,7 +1976,33 @@ void GLRenderer2D::DoRenderSprites(int line)
      glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
      glColorMaski(1, GL_TRUE, GL_TRUE, GL_FALSE, GL_TRUE);
  
@@ -647,7 +655,7 @@ index 48c1ee0..7064e5e 100644
  
      glDisable(GL_SCISSOR_TEST);
  }
-@@ -1703,7 +2020,7 @@ void GLRenderer2D::RenderSprites(bool window, int ystart, int yend)
+@@ -1703,7 +2023,7 @@ void GLRenderer2D::RenderSprites(bool window, int ystart, int yend)
          auto& sprite = SpriteConfig.uOAM[i];
  
          bool iswin = (sprite.OBJMode == 2);
@@ -656,7 +664,7 @@ index 48c1ee0..7064e5e 100644
              continue;
  
          s32 xpos = sprite.Position[0];
-@@ -1753,92 +2070,1936 @@ void GLRenderer2D::RenderSprites(bool window, int ystart, int yend)
+@@ -1753,91 +2073,1935 @@ void GLRenderer2D::RenderSprites(bool window, int ystart, int yend)
      glDrawArrays(GL_TRIANGLES, 0, vtxnum);
  }
  
@@ -855,14 +863,6 @@ index 48c1ee0..7064e5e 100644
 -    glBindBufferBase(GL_UNIFORM_BUFFER, 20, LayerConfigUBO);
 -    glBindBufferBase(GL_UNIFORM_BUFFER, 22, ScanlineConfigUBO);
 -    glBindBufferBase(GL_UNIFORM_BUFFER, 23, CompositorConfigUBO);
--
--    glBindBuffer(GL_UNIFORM_BUFFER, ScanlineConfigUBO);
--    glBufferSubData(GL_UNIFORM_BUFFER,
--                    ystart * sizeof(sScanlineConfig::sScanline),
--                    (yend - ystart) * sizeof(sScanlineConfig::sScanline),
--                    &ScanlineConfig.uScanline[ystart]);
--
--    UpdateCompositorConfig();
 +    static std::vector<u32> map;
 +    map.assign(MapWidth * 192, 0);
 +    auto fill = [&](const LetterOnLayer& letter, int left, int right, u32 value, bool over)
@@ -888,11 +888,14 @@ index 48c1ee0..7064e5e 100644
 +    for (const auto& letter : SpriteLetters)
 +        fill(letter, -5, letter.Width + 6, (letter.Color << 8) | (2 << 16) | (letter.Bank << 24), false);
  
--    for (int i = 0; i < 4; i++)
+-    glBindBuffer(GL_UNIFORM_BUFFER, ScanlineConfigUBO);
+-    glBufferSubData(GL_UNIFORM_BUFFER,
+-                    ystart * sizeof(sScanlineConfig::sScanline),
+-                    (yend - ystart) * sizeof(sScanlineConfig::sScanline),
+-                    &ScanlineConfig.uScanline[ystart]);
 +    glActiveTexture(GL_TEXTURE2);
 +    if (!SpriteMapTex)
-     {
--        glActiveTexture(GL_TEXTURE0 + i);
++    {
 +        auto make = [&](GLuint& tex, GLenum target)
 +        {
 +            glGenTextures(1, &tex);
@@ -927,10 +930,7 @@ index 48c1ee0..7064e5e 100644
 +    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, MapWidth, 192, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, map.data());
 +}
  
--        if ((i == 0) && (DispCnt & (1<<3)))
--            glBindTexture(GL_TEXTURE_2D, Parent.OutputTex3D);
--        else
--            glBindTexture(GL_TEXTURE_2D, BGLayerTex[i]);
+-    UpdateCompositorConfig();
 +// Its pixels as numbers in the palette. all: also what else is wanted of it for letters and shapes.
 +void GLRenderer2D::ReadLayer(int layer, std::vector<u8>& pixels, bool all)
 +{
@@ -989,9 +989,7 @@ index 48c1ee0..7064e5e 100644
 +    }
 +}
  
--        GLint wrapmode = LayerConfig.uBGConfig[i].Clamp ? GL_CLAMP_TO_BORDER : GL_REPEAT;
--        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapmode);
--        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapmode);
+-    for (int i = 0; i < 4; i++)
 +// Looks for the game's letters in a layer. Where they are, two more pictures of it are drawn: one without
 +// them, one where the surroundings of each are filled with its color.
 +void GLRenderer2D::UpdateLetters(int layer)
@@ -1000,17 +998,20 @@ index 48c1ee0..7064e5e 100644
 +    auto& letters = LayerLetters[layer];
 +    auto& known = Known[layer];
 +    if (cfg.Type > 1)
-+    {
+     {
+-        glActiveTexture(GL_TEXTURE0 + i);
 +        letters.clear();
 +        LayerShapes[layer].clear();
 +        LayerRest[layer].clear();
 +        known.Valid = false;
 +        PicturesMissing &= ~(1 << layer);
 +        return;
-     }
++    }
  
--    glActiveTexture(GL_TEXTURE4);
--    glBindTexture(GL_TEXTURE_2D_ARRAY, OBJLayerTex);
+-        if ((i == 0) && (DispCnt & (1<<3)))
+-            glBindTexture(GL_TEXTURE_2D, Parent.OutputTex3D);
+-        else
+-            glBindTexture(GL_TEXTURE_2D, BGLayerTex[i]);
 +    u8* vram;
 +    u32 mask;
 +    GPU2D.GetBGVRAM(vram, mask);
@@ -1048,8 +1049,9 @@ index 48c1ee0..7064e5e 100644
 +    if (!HasLetters(layer))
 +        return;
  
--    glActiveTexture(GL_TEXTURE5);
--    glBindTexture(GL_TEXTURE_2D_ARRAY, Parent.CaptureOutput128Tex);
+-        GLint wrapmode = LayerConfig.uBGConfig[i].Clamp ? GL_CLAMP_TO_BORDER : GL_REPEAT;
+-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapmode);
+-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapmode);
 +    // what differs, in the order of the shader
 +    LetterMap.assign(width * height, 0);
 +    int top = height, bottom = 0;
@@ -1079,7 +1081,7 @@ index 48c1ee0..7064e5e 100644
 +        }
 +        top = std::min(top, y0);
 +        bottom = std::max(bottom, y1);
-+    }
+     }
 +    // Others' letters are not as wide everywhere.
 +    for (const auto& letter : letters)
 +    {
@@ -1094,12 +1096,15 @@ index 48c1ee0..7064e5e 100644
 +        if (const int x = letter.X + letter.Box[0]; letter.Box[1] > letter.Box[0] && x >= 0 && x < width && letter.Y >= 0 && letter.Y < height)
 +            LetterMap[letter.Y * width + x] = 0;
  
--    glActiveTexture(GL_TEXTURE6);
--    glBindTexture(GL_TEXTURE_2D_ARRAY, Parent.CaptureOutput256Tex);
+-    glActiveTexture(GL_TEXTURE4);
+-    glBindTexture(GL_TEXTURE_2D_ARRAY, OBJLayerTex);
+-
+-    glActiveTexture(GL_TEXTURE5);
+-    glBindTexture(GL_TEXTURE_2D_ARRAY, Parent.CaptureOutput128Tex);
 +    EraseShapes(layer, top, bottom);
  
--    glActiveTexture(GL_TEXTURE7);
--    glBindTexture(GL_TEXTURE_2D, MosaicTex);
+-    glActiveTexture(GL_TEXTURE6);
+-    glBindTexture(GL_TEXTURE_2D_ARRAY, Parent.CaptureOutput256Tex);
 +    glActiveTexture(GL_TEXTURE2);
 +    const bool fresh = !LetterTex[layer];
 +    if (fresh)
@@ -1137,9 +1142,8 @@ index 48c1ee0..7064e5e 100644
 +    LetterRows[layer][1] = bottom;
 +}
  
--    glBindBuffer(GL_ARRAY_BUFFER, Parent.RectVtxBuffer);
--    glBindVertexArray(Parent.RectVtxArray);
--    glDrawArrays(GL_TRIANGLES, 0, 2*3);
+-    glActiveTexture(GL_TEXTURE7);
+-    glBindTexture(GL_TEXTURE_2D, MosaicTex);
 +void GLRenderer2D::FindShapes(int layer, const u8* vram, u32 mask)
 +{
 +    const auto& cfg = LayerConfig.uBGConfig[layer];
@@ -1151,7 +1155,9 @@ index 48c1ee0..7064e5e 100644
 +                      LetterPixels.data(), LayerShapes[layer], ShapePixels);
 +}
  
--    glDisable(GL_SCISSOR_TEST);
+-    glBindBuffer(GL_ARRAY_BUFFER, Parent.RectVtxBuffer);
+-    glBindVertexArray(Parent.RectVtxArray);
+-    glDrawArrays(GL_TRIANGLES, 0, 2*3);
 +bool GLRenderer2D::FindSpriteShape(u32 tilenum, ShapeOnLayer& shape)
 +{
 +    u8* vram;
@@ -1162,21 +1168,21 @@ index 48c1ee0..7064e5e 100644
 +    const u32 next = line ? (shape.W >> 3) * 32 : 1024;
 +    const u8* tiles[4] = {&vram[base & mask], &vram[(base + 32) & mask], &vram[(base + next) & mask], &vram[(base + next + 32) & mask]};
 +    return Parent.FindSpriteShape(tiles, shape.W, shape.H, shape);
++}
+ 
+-    glDisable(GL_SCISSOR_TEST);
++bool GLRenderer2D::ReplacesPictures() const
++{
++    // the lower screen, whichever of the two it is
++    return Parent.Redraw && Parent.Split && (GPU2D.Num != 0) == GPU.ScreenSwap && LettersReplaced();
  }
  
 -void GLRenderer2D::DrawSprites(u32 line)
-+bool GLRenderer2D::ReplacesPictures() const
++// The colors behind a layer, or behind the sprites with 4: those of what stands still there.
++void GLRenderer2D::FindBehind(int layer)
  {
 -    u32 oammask = 1 << GPU2D.Num;
 -    bool dirty = false;
--    bool screenon = IsScreenOn();
-+    // the lower screen, whichever of the two it is
-+    return Parent.Redraw && Parent.Split && (GPU2D.Num != 0) == GPU.ScreenSwap && LettersReplaced();
-+}
-+
-+// The colors behind a layer, or behind the sprites with 4: those of what stands still there.
-+void GLRenderer2D::FindBehind(int layer)
-+{
 +    static std::vector<u8> pixels;
 +    const int width = layer < 4 ? LayerConfig.uBGConfig[layer].Size[0] : 256;
 +    const int height = layer < 4 ? LayerConfig.uBGConfig[layer].Size[1] : 192;
@@ -1601,7 +1607,7 @@ index 48c1ee0..7064e5e 100644
 +    for (int i = 0; i < 128; i++)
 +    {
 +        const u16* attrib = &OAM[i * 4];
-+        if (((attrib[0] >> 8) & 0x3) == 0 && !(attrib[0] & 0x2000) && (attrib[0] & 0xFF) >= 144 && (attrib[0] & 0xFF) < 192 &&
++        if (((attrib[0] >> 8) & 0x3) == 0 && !(attrib[0] & 0x2000) && (attrib[0] & 0xFF) >= CLOCK_TOP && (attrib[0] & 0xFF) < 192 &&
 +            Parent.IsClock(&vram[((attrib[2] & 0x3FF) << shift) & mask]))
 +            out |= 1 << (attrib[2] >> 12);
 +    }
@@ -2651,11 +2657,10 @@ index 48c1ee0..7064e5e 100644
 +{
 +    u32 oammask = 1 << GPU2D.Num;
 +    bool dirty = false;
-+    bool screenon = IsScreenOn();
+     bool screenon = IsScreenOn();
  
      SpriteScanlineConfig.uMosaicLine[line] = GPU2D.OBJMosaicLine;
- 
-@@ -1896,12 +4057,32 @@ void GLRenderer2D::DrawSprites(u32 line)
+@@ -1896,12 +4060,32 @@ void GLRenderer2D::DrawSprites(u32 line)
          dirty = true;
      }
  
@@ -2941,7 +2946,7 @@ index 20744dc..49907d6 100644
  
      void RenderScreen(int ystart, int yend);
 diff --git a/src/GPU3D.cpp b/src/GPU3D.cpp
-index 3272a34..b5251f7 100644
+index 3272a34..932b408 100644
 --- a/src/GPU3D.cpp
 +++ b/src/GPU3D.cpp
 @@ -18,6 +18,7 @@
@@ -2960,17 +2965,52 @@ index 3272a34..b5251f7 100644
      if (file->Saving)
      {
          for (const Polygon* p : RenderPolygonRAM)
-@@ -932,6 +934,223 @@ bool ClipCoordsEqual(Vertex* a, Vertex* b)
+@@ -932,6 +934,265 @@ bool ClipCoordsEqual(Vertex* a, Vertex* b)
             a->Position[3] == b->Position[3];
  }
  
++// The camera's matrix is there: with what the game made it from, how much it has rounded is known exactly.
++void GPU3D::WatchView() noexcept
++{
++    const s32* m = PosMatrix;
++    if (!Looks || Watch.Known || !IsWide() || m[0] != 0x1000 || m[1] || m[2] || m[4] || m[8] || ProjMatrix[11] != -0x1000 ||
++        ProjMatrix[4] || ProjMatrix[7] || ProjMatrix[13] || ProjMatrix[15] || ProjMatrix[5] <= 0)
++        return;
++    for (int i = 0; i < 4; i++)
++    {
++        s32 look[6];
++        memcpy(look, Looks + 1 + i * 6, sizeof(look));
++        const double y = double(look[1]) - look[4], z = double(look[2]) - look[5];
++        if ((!y && !z) || abs(look[0] + m[12]) > 8) continue;
++        if (fabs(look[1] * double(m[5]) + look[2] * double(m[9]) + m[13] * 4096.0) > 8 * 4096 ||
++            fabs(look[1] * double(m[6]) + look[2] * double(m[10]) + m[14] * 4096.0) > 8 * 4096)
++            continue;
++        const double off = remainder(atan2(m[6], m[5]) - atan2(y, z), 2 * M_PI);
++        if (fabs(off) > 0.001) continue;
++        WatchLens();
++        if (Watch.Turning != Watch.Number)
++        {
++            Watch.Turning = Watch.Number;
++            memcpy(Watch.World, ProjMatrix, sizeof(ProjMatrix));
++            Watch.Axis[0] = Watch.Axis[1] = 0;
++            Watch.NumSides = 0;
++        }
++        Watch.Known = true;
++        Watch.Off = off;
++        return;
++    }
++}
++
++void GPU3D::WatchLens() noexcept
++{
++    if (Watch.Number && !memcmp(Watch.Lens, ProjMatrix, sizeof(ProjMatrix))) return;
++    memcpy(Watch.Lens, ProjMatrix, sizeof(ProjMatrix));
++    Watch.Number++;
++}
++
 +void GPU3D::WatchRoll() noexcept
 +{
-+    if (!Watch.Number || memcmp(Watch.Lens, ProjMatrix, sizeof(ProjMatrix)))
-+    {
-+        memcpy(Watch.Lens, ProjMatrix, sizeof(ProjMatrix));
-+        Watch.Number++;
-+    }
++    WatchLens();
 +    const s32* m = PosMatrix;
 +    if (Watch.NumSides == 8 || !IsWide() || m[0] != 0x8000 || m[1] || m[2] || m[4] || m[8] || ProjMatrix[11] != -0x1000 ||
 +        ProjMatrix[4] || ProjMatrix[7] || ProjMatrix[13] || ProjMatrix[15] || ProjMatrix[5] <= 0)
@@ -2995,66 +3035,73 @@ index 3272a34..b5251f7 100644
 +    const sWatch now = Watch;
 +    Watch.Number = Watch.Turning = 0;
 +    Watch.NumSides = 0;
++    Watch.Known = false;
 +    // Two pieces of it around the same axis.
 +    bool rolls = false;
 +    for (int i = 1; i < now.NumSides; i++) rolls |= fabs(remainder(now.Sides[i] - now.Sides[0], 2 * M_PI)) > 0.1;
-+    if (!rolls)
++    double off = now.Off, turn = 0;
++    if (!now.Known && !rolls)
 +    {
 +        SteadyValid = false;
 +        return;
 +    }
-+    const sWatch last = Before;
-+    Before = now;
-+    // The game's smallest step. Up to two of them are taken for rounding, more is the camera's own movement.
-+    const double step = 2 * M_PI / 4096;
-+    double off = remainder(now.Angle - SteadyAngle, 2 * M_PI);
-+    if (!SteadyValid || fabs(off) > step * 12)
++    if (!now.Known)
 +    {
-+        SteadyAngle = now.Angle;
-+        SteadyValid = true;
-+        Turned = TurnedEven = TurnedSpeed = 0;
-+        return;
-+    }
-+    SteadyAngle += off * 0.1;
-+    off = remainder(now.Angle - SteadyAngle, 2 * M_PI);
-+    if (fabs(off) > step * 2)
-+    {
-+        SteadyAngle = now.Angle - (off > 0 ? step * 2 : -step * 2);
-+        off = now.Angle - SteadyAngle;
-+    }
-+
-+    // Each piece is found again near where it was. The game rounds each a little differently, and some things do not
-+    // turn with the roll: what most of them have done counts.
-+    double turns[64], by = 1;
-+    int num = 0, most = 0;
-+    for (int i = 0; i < now.NumSides; i++)
-+        for (int k = 0; k < last.NumSides; k++)
++        const sWatch last = Before;
++        Before = now;
++        // The game's smallest step. Up to two of them are taken for rounding, more is the camera's own movement.
++        const double step = 2 * M_PI / 4096;
++        off = remainder(now.Angle - SteadyAngle, 2 * M_PI);
++        if (!SteadyValid || fabs(off) > step * 12)
 +        {
-+            const double one = remainder(now.Sides[i] - last.Sides[k] - (now.Angle - last.Angle), 2 * M_PI);
-+            if (fabs(one) < step * 40) turns[num++] = one;
++            SteadyAngle = now.Angle;
++            SteadyValid = true;
++            Turned = TurnedEven = TurnedSpeed = 0;
++            return;
 +        }
-+    for (int i = 0; i < num; i++)
-+    {
-+        double sum = 0;
-+        int same = 0;
-+        for (int k = 0; k < num; k++)
-+            if (fabs(turns[k] - turns[i]) < step * 0.4) sum += turns[k], same++;
-+        if (same > most) most = same, by = sum / same;
++        SteadyAngle += off * 0.1;
++        off = remainder(now.Angle - SteadyAngle, 2 * M_PI);
++        if (fabs(off) > step * 2)
++        {
++            SteadyAngle = now.Angle - (off > 0 ? step * 2 : -step * 2);
++            off = now.Angle - SteadyAngle;
++        }
++
++        // Each piece is found again near where it was. The game rounds each a little differently, and some things do not
++        // turn with the roll: what most of them have done counts.
++        double turns[64], by = 1;
++        int num = 0, most = 0;
++        for (int i = 0; i < now.NumSides; i++)
++            for (int k = 0; k < last.NumSides; k++)
++            {
++                const double one = remainder(now.Sides[i] - last.Sides[k] - (now.Angle - last.Angle), 2 * M_PI);
++                if (fabs(one) < step * 40) turns[num++] = one;
++            }
++        for (int i = 0; i < num; i++)
++        {
++            double sum = 0;
++            int same = 0;
++            for (int k = 0; k < num; k++)
++                if (fabs(turns[k] - turns[i]) < step * 0.4) sum += turns[k], same++;
++            if (same > most) most = same, by = sum / same;
++        }
++        if (fabs(by) > step * 40)
++            Turned = TurnedEven = TurnedSpeed = 0;
++        else
++        {
++            Turned += by;
++            TurnedEven += TurnedSpeed;
++            const double behind = Turned - TurnedEven;
++            TurnedEven += behind * 0.2;
++            TurnedSpeed += behind * 0.03;
++            // It is never further off than what the game has rounded.
++            TurnedEven = std::clamp(TurnedEven, Turned - step, Turned + step);
++        }
++        // Whoever walks stays where they are on the screen while the ground turns: there it must not be them that tremble.
++        turn = (TurnedEven - Turned) * std::clamp(3 - fabs(TurnedSpeed) / step, 0.0, 1.0);
 +    }
-+    if (fabs(by) > step * 40)
-+        Turned = TurnedEven = TurnedSpeed = 0;
-+    else
-+    {
-+        Turned += by;
-+        TurnedEven += TurnedSpeed;
-+        const double behind = Turned - TurnedEven;
-+        TurnedEven += behind * 0.2;
-+        TurnedSpeed += behind * 0.03;
-+        // It is never further off than what the game has rounded.
-+        TurnedEven = std::clamp(TurnedEven, Turned - step, Turned + step);
-+    }
-+    // Whoever walks stays where they are on the screen while the ground turns: there it must not be them that tremble.
-+    const double turn = (TurnedEven - Turned) * std::clamp(3 - fabs(TurnedSpeed) / step, 0.0, 1.0);
++    else SteadyValid = false;
++    constexpr double step = 2 * M_PI / 4096;
 +    if (fabs(off) < step / 64 && fabs(turn) < step / 64) return;
 +
 +    const double tc = cos(turn), ts = sin(turn);
@@ -3184,7 +3231,7 @@ index 3272a34..b5251f7 100644
  void GPU3D::SubmitPolygon() noexcept
  {
      Vertex clippedvertices[10];
-@@ -940,6 +1159,27 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -940,6 +1201,27 @@ void GPU3D::SubmitPolygon() noexcept
      int lastpolyverts = 0;
  
      int nverts = PolygonMode & 0x1 ? 4:3;
@@ -3212,7 +3259,7 @@ index 3272a34..b5251f7 100644
      int prev, next;
  
      // submitting a polygon starts the polygon pipeline
-@@ -999,6 +1239,34 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -999,6 +1281,34 @@ void GPU3D::SubmitPolygon() noexcept
          }
      }
  
@@ -3247,7 +3294,7 @@ index 3272a34..b5251f7 100644
      // for strips, check whether we can attach to the previous polygon
      // this requires two original vertices shared with the previous polygon, and that
      // the two polygons be of the same type
-@@ -1083,6 +1351,9 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1083,6 +1393,9 @@ void GPU3D::SubmitPolygon() noexcept
  
      // compute screen coordinates
  
@@ -3257,7 +3304,7 @@ index 3272a34..b5251f7 100644
      for (int i = clipstart; i < nverts; i++)
      {
          Vertex* vtx = &clippedvertices[i];
-@@ -1116,7 +1387,7 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1116,7 +1429,7 @@ void GPU3D::SubmitPolygon() noexcept
              }
  
              den <<= 1;
@@ -3266,7 +3313,7 @@ index 3272a34..b5251f7 100644
              posY = ((posY * Viewport[5]) / den) + Viewport[3];
          }
  
-@@ -1127,11 +1398,11 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1127,11 +1440,11 @@ void GPU3D::SubmitPolygon() noexcept
          // to consider: only do this when using the GL renderer? apply the aforementioned quirk to this?
          if (w != 0)
          {
@@ -3282,7 +3329,7 @@ index 3272a34..b5251f7 100644
          }
      }
  
-@@ -1189,6 +1460,8 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1189,6 +1502,8 @@ void GPU3D::SubmitPolygon() noexcept
  
      Polygon* poly = &CurPolygonRAM[NumPolygons++];
      poly->NumVertices = 0;
@@ -3291,7 +3338,7 @@ index 3272a34..b5251f7 100644
  
      poly->Attr = CurPolygonAttr;
      poly->TexParam = TexParam;
-@@ -1283,6 +1556,7 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1283,6 +1598,7 @@ void GPU3D::SubmitPolygon() noexcept
              wsize += 4;
      }
  
@@ -3299,7 +3346,7 @@ index 3272a34..b5251f7 100644
      poly->VTop = vtop; poly->VBottom = vbot;
      poly->YTop = ytop; poly->YBottom = ybot;
      poly->XTop = xtop; poly->XBottom = xbot;
-@@ -1319,7 +1593,7 @@ void GPU3D::SubmitPolygon() noexcept
+@@ -1319,7 +1635,7 @@ void GPU3D::SubmitPolygon() noexcept
          if (FlushAttributes & 0x2)
              z = wshifted;
          else if (vtx->Position[3])
@@ -3308,7 +3355,7 @@ index 3272a34..b5251f7 100644
          else
              z = 0x7FFE00;
  
-@@ -1347,6 +1621,7 @@ void GPU3D::SubmitVertex() noexcept
+@@ -1347,6 +1663,7 @@ void GPU3D::SubmitVertex() noexcept
      vertextrans->Position[1] = (vertex[0]*ClipMatrix[1] + vertex[1]*ClipMatrix[5] + vertex[2]*ClipMatrix[9] + vertex[3]*ClipMatrix[13]) >> 12;
      vertextrans->Position[2] = (vertex[0]*ClipMatrix[2] + vertex[1]*ClipMatrix[6] + vertex[2]*ClipMatrix[10] + vertex[3]*ClipMatrix[14]) >> 12;
      vertextrans->Position[3] = (vertex[0]*ClipMatrix[3] + vertex[1]*ClipMatrix[7] + vertex[2]*ClipMatrix[11] + vertex[3]*ClipMatrix[15]) >> 12;
@@ -3316,7 +3363,7 @@ index 3272a34..b5251f7 100644
  
      // this probably shouldn't be.
      // the way color is handled during clipping needs investigation. TODO
-@@ -1367,6 +1642,18 @@ void GPU3D::SubmitVertex() noexcept
+@@ -1367,6 +1684,18 @@ void GPU3D::SubmitVertex() noexcept
  
      vertextrans->Clipped = false;
  
@@ -3335,7 +3382,7 @@ index 3272a34..b5251f7 100644
      VertexNum++;
      VertexNumInPoly++;
  
-@@ -1569,6 +1856,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
+@@ -1569,6 +1898,7 @@ void GPU3D::BoxTest(const u32* params) noexcept
          cube[i].Position[1] = ((s64)x*ClipMatrix[1] + (s64)y*ClipMatrix[5] + (s64)z*ClipMatrix[9] + (s64)0x1000*ClipMatrix[13]) >> 12;
          cube[i].Position[2] = ((s64)x*ClipMatrix[2] + (s64)y*ClipMatrix[6] + (s64)z*ClipMatrix[10] + (s64)0x1000*ClipMatrix[14]) >> 12;
          cube[i].Position[3] = ((s64)x*ClipMatrix[3] + (s64)y*ClipMatrix[7] + (s64)z*ClipMatrix[11] + (s64)0x1000*ClipMatrix[15]) >> 12;
@@ -3343,7 +3390,7 @@ index 3272a34..b5251f7 100644
      }
  
      // front face (-Z)
-@@ -1899,6 +2187,7 @@ void GPU3D::ExecuteCommand() noexcept
+@@ -1899,6 +2229,7 @@ void GPU3D::ExecuteCommand() noexcept
                  VertexColor[0] = r;
                  VertexColor[1] = g;
                  VertexColor[2] = b;
@@ -3351,7 +3398,7 @@ index 3272a34..b5251f7 100644
              }
              break;
  
-@@ -1908,6 +2197,7 @@ void GPU3D::ExecuteCommand() noexcept
+@@ -1908,6 +2239,7 @@ void GPU3D::ExecuteCommand() noexcept
              Normal[1] = (s16)((entry.Param & 0x000FFC00) >> 4) >> 6;
              Normal[2] = (s16)((entry.Param & 0x3FF00000) >> 14) >> 6;
              CalculateLighting();
@@ -3359,7 +3406,7 @@ index 3272a34..b5251f7 100644
              break;
  
          case 0x22: // texcoord
-@@ -1991,6 +2281,7 @@ void GPU3D::ExecuteCommand() noexcept
+@@ -1991,6 +2323,7 @@ void GPU3D::ExecuteCommand() noexcept
                  VertexColor[0] = MatDiffuse[0];
                  VertexColor[1] = MatDiffuse[1];
                  VertexColor[2] = MatDiffuse[2];
@@ -3367,7 +3414,15 @@ index 3272a34..b5251f7 100644
              }
              AddCycles(3);
              break;
-@@ -2430,6 +2721,7 @@ void GPU3D::VBlank() noexcept
+@@ -2167,6 +2500,7 @@ void GPU3D::ExecuteCommand() noexcept
+                     else
+                     {
+                         MatrixLoad4x3(PosMatrix, (s32*)ExecParams);
++                        if (KeepFaces) WatchView();
+                         if (MatrixMode == 2)
+                             MatrixLoad4x3(VecMatrix, (s32*)ExecParams);
+                         ClipMatrixDirty = true;
+@@ -2430,6 +2764,7 @@ void GPU3D::VBlank() noexcept
          {
              if (FlushRequest)
              {
@@ -3375,7 +3430,7 @@ index 3272a34..b5251f7 100644
                  if (NumPolygons)
                  {
                      // separate translucent polygons from opaque ones
-@@ -2452,6 +2744,8 @@ void GPU3D::VBlank() noexcept
+@@ -2452,6 +2787,8 @@ void GPU3D::VBlank() noexcept
                  }
  
                  RenderNumPolygons = NumPolygons;
@@ -3384,7 +3439,7 @@ index 3272a34..b5251f7 100644
                  RenderFrameIdentical = false;
              }
              else
-@@ -2493,6 +2787,11 @@ void GPU3D::VBlank() noexcept
+@@ -2493,6 +2830,11 @@ void GPU3D::VBlank() noexcept
              NumVertices = 0;
              NumPolygons = 0;
              NumOpaquePolygons = 0;
@@ -3397,7 +3452,7 @@ index 3272a34..b5251f7 100644
              FlushRequest = 0;
          }
 diff --git a/src/GPU3D.h b/src/GPU3D.h
-index 73eff2f..aaf99d2 100644
+index 73eff2f..7ba5412 100644
 --- a/src/GPU3D.h
 +++ b/src/GPU3D.h
 @@ -20,6 +20,7 @@
@@ -3457,7 +3512,7 @@ index 73eff2f..aaf99d2 100644
      Vertex* Vertices[10];
      u32 NumVertices;
  
-@@ -215,6 +250,64 @@ public:
+@@ -215,6 +250,70 @@ public:
  
      u32 Viewport[6] {};
  
@@ -3495,12 +3550,18 @@ index 73eff2f..aaf99d2 100644
 +        s32 Axis[2] {};
 +        double Sides[8];  // the angles of the roll's pieces
 +        int NumSides = 0;
++        bool Known = false; // whether what the camera looks at is known,
++        double Off = 0;     // and how far its angle was rounded then
 +    } Watch;
 +    double SteadyAngle = 0;
 +    bool SteadyValid = false;
 +    sWatch Before;
 +    // How far the roll has turned: it does so in whole steps, and evenly in the second and the third.
 +    double Turned = 0, TurnedEven = 0, TurnedSpeed = 0;
++    // Where the game's camera was and what it looked at, the last four times: a number that counts them, and 6 for each.
++    const u32* Looks = nullptr;
++    void WatchLens() noexcept;
++    void WatchView() noexcept;
 +    void WatchRoll() noexcept;
 +    void HoldSteady() noexcept;
 +
@@ -3522,7 +3583,7 @@ index 73eff2f..aaf99d2 100644
      s32 ProjMatrixStack[16] {};
      s32 PosMatrixStack[32][16] {};
      s32 VecMatrixStack[32][16] {};
-@@ -259,6 +352,7 @@ public:
+@@ -259,6 +358,7 @@ public:
      u32 RenderClearAttr1 = 0;
      u32 RenderClearAttr2 = 0;
  
@@ -3546,7 +3607,7 @@ index e327749..3740cae 100644
              else
              {
 diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
-index 7bd208b..e1d5a0c 100644
+index 7bd208b..0fa58ba 100644
 --- a/src/GPU3D_OpenGL.cpp
 +++ b/src/GPU3D_OpenGL.cpp
 @@ -16,28 +16,45 @@
@@ -3850,7 +3911,7 @@ index 7bd208b..e1d5a0c 100644
  void GLRenderer3D::SetupPolygon(GLRenderer3D::RendererPolygon* rp, Polygon* polygon) const
  {
      rp->PolyData = polygon;
-@@ -420,27 +580,64 @@ void GLRenderer3D::SetupPolygon(GLRenderer3D::RendererPolygon* rp, Polygon* poly
+@@ -420,27 +580,82 @@ void GLRenderer3D::SetupPolygon(GLRenderer3D::RendererPolygon* rp, Polygon* poly
          rp->RenderKey |= (0x80000 | (texattr << 20));
  }
  
@@ -3894,6 +3955,24 @@ index 7bd208b..e1d5a0c 100644
 +    return false;
 +}
 +
++// Some faces get their color from a strip of one or two texels, next to something else. The DS shows those texels alone,
++// but on the border of one it would be mixed with what is beside it: so this stays half a texel away from there.
++static bool WithinTexels(const Face& face, s16* tex)
++{
++    bool narrow = false;
++    for (int k = 0; k < 2; k++)
++    {
++        int least = face.Corners[0].TexCoords[k], most = least;
++        for (u32 i = 1; i < face.NumCorners; i++)
++            least = std::min<int>(least, face.Corners[i].TexCoords[k]), most = std::max<int>(most, face.Corners[i].TexCoords[k]);
++        if (most - least > 32) continue;
++        const int first = (least & ~15) + 8, last = most > least ? ((most - 1) & ~15) + 8 : first;
++        tex[k] = std::clamp<int>(tex[k], first, last);
++        narrow = true;
++    }
++    return narrow;
++}
++
 +u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx, s32 deeper, u32 vtxattr, u32 texlayer, u32* vptr) const
  {
 -    u32 z = poly->FinalZ[vid];
@@ -3925,7 +4004,7 @@ index 7bd208b..e1d5a0c 100644
      }
  
      // correct nearly-vertical edges that would look vertical on the DS
-@@ -464,8 +661,8 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
+@@ -464,25 +679,664 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
          }
      }*/
  
@@ -3936,15 +4015,20 @@ index 7bd208b..e1d5a0c 100644
  
      *vptr++ =  (vtx->FinalColor[0] >> 1) |
                ((vtx->FinalColor[1] >> 1) << 8) |
-@@ -474,15 +671,648 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx,
+               ((vtx->FinalColor[2] >> 1) << 16) |
+               (alpha << 24);
  
-     *vptr++ = (u16)vtx->TexCoords[0] | ((u16)vtx->TexCoords[1] << 16);
+-    *vptr++ = (u16)vtx->TexCoords[0] | ((u16)vtx->TexCoords[1] << 16);
++    s16 tex[2] = {vtx->TexCoords[0], vtx->TexCoords[1]};
++    const auto& faces = GPU3D.RenderFaces().Faces;
++    const bool narrow = poly->Face >= 0 && u32(poly->Face) < faces.size() && WithinTexels(faces[poly->Face], tex);
++    *vptr++ = (u16)tex[0] | ((u16)tex[1] << 16);
  
 -    *vptr++ = vtxattr | (zshift << 16);
 +    *vptr++ = vtxattr | ((z & 0xFF) << 16);
      *vptr++ = texlayer;
 -    *vptr++ = TextureWidth(poly->TexParam) | (TextureHeight(poly->TexParam) << 16);
-+    *vptr++ = VertexSize(poly, poly->WShift);
++    *vptr++ = VertexSize(poly, poly->WShift) | (narrow ? 1<<14 : 0);
  
      return vptr;
  }
@@ -4158,6 +4242,7 @@ index 7bd208b..e1d5a0c 100644
 +        float Other[5]; // color and texture
 +        u32 Weld;
 +    } corners[4];
++    bool narrow = false;
 +    for (u32 i = 0; i < face.NumCorners; i++)
 +    {
 +        const Vertex& from = face.Corners[i];
@@ -4174,8 +4259,10 @@ index 7bd208b..e1d5a0c 100644
 +            const int c = from.Color[k] >> 12;
 +            to.Other[k] = c ? (c * 16 + 15) >> 1 : 0;
 +        }
-+        to.Other[3] = from.TexCoords[0];
-+        to.Other[4] = from.TexCoords[1];
++        s16 tex[2] = {from.TexCoords[0], from.TexCoords[1]};
++        narrow = WithinTexels(face, tex);
++        to.Other[3] = tex[0];
++        to.Other[4] = tex[1];
 +        for (int k = 0; k < 4; k++)
 +        {
 +            to.Clip[k] = from.Position[k];
@@ -4267,7 +4354,7 @@ index 7bd208b..e1d5a0c 100644
 +    while (wmost * wscale >= 65535) wscale /= 2;
 +    while (wmost * wscale < 32767) wscale *= 2;
 +
-+    const u32 alpha = (poly->Attr >> 16) & 0x1F;
++    const u32 alpha = (poly->Attr >> 16) & 0x1F, size = VertexSize(poly, -ilogbf(wscale)) | (narrow ? 1<<14 : 0);
 +    for (int part = 0; part < count; part++)
 +    {
 +        const u32 first = vidx;
@@ -4280,7 +4367,7 @@ index 7bd208b..e1d5a0c 100644
 +            *vptr++ = u16(s16(lrintf(p.Other[3]))) | (u32(u16(s16(lrintf(p.Other[4])))) << 16);
 +            *vptr++ = vtxattr | ((z & 0xFF) << 16);
 +            *vptr++ = texlayer;
-+            *vptr++ = VertexSize(poly, -ilogbf(wscale));
++            *vptr++ = size;
 +            vidx++;
 +        }
 +        // The flat one stays below it, for the gaps where a corner of one is in the middle of another's side.
@@ -4587,7 +4674,7 @@ index 7bd208b..e1d5a0c 100644
      u32* vptr = &VertexBuffer[0];
      u32 vidx = 0;
  
-@@ -493,6 +1323,11 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -493,6 +1347,11 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
      u32 curtexpal = 0;
      GLuint curtexid = 0;
      u32 curtexlayer = (u32)-1;
@@ -4599,7 +4686,7 @@ index 7bd208b..e1d5a0c 100644
  
      for (int i = 0; i < npolys; i++)
      {
-@@ -505,7 +1340,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -505,7 +1364,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          u32 vidx_first = vidx;
  
          u32 polyattr = poly->Attr;
@@ -4608,7 +4695,7 @@ index 7bd208b..e1d5a0c 100644
          u32 texpal = poly->TexPalette;
  
          u32 alpha = (polyattr >> 16) & 0x1F;
-@@ -513,6 +1348,8 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -513,6 +1372,8 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          u32 vtxattr = polyattr & 0x1F00C8F0;
          if (poly->FacingView) vtxattr |= (1<<8);
          if (poly->WBuffer)    vtxattr |= (1<<9);
@@ -4617,7 +4704,7 @@ index 7bd208b..e1d5a0c 100644
  
          if ((texparam != curtexparam) || (texpal != curtexpal))
          {
-@@ -544,6 +1381,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -544,6 +1405,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                      }
                  }
  
@@ -4625,7 +4712,7 @@ index 7bd208b..e1d5a0c 100644
                  if (capblock != -1)
                  {
                      if (texwidth == 128)
-@@ -561,6 +1399,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -561,6 +1423,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  {
                      u32* halp;
                      Texcache.GetTexture(texparam, texpal, curtexid, curtexlayer, halp);
@@ -4633,7 +4720,7 @@ index 7bd208b..e1d5a0c 100644
                      curtexlayer |= 0xFFFF0000;
                  }
              }
-@@ -569,6 +1408,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -569,6 +1432,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  // no texture
                  curtexid = 0;
                  curtexlayer = (u32)-1;
@@ -4641,7 +4728,7 @@ index 7bd208b..e1d5a0c 100644
              }
  
              curtexparam = texparam;
-@@ -576,10 +1416,17 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -576,10 +1440,17 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
          }
  
          rp->TexID = curtexid;
@@ -4661,7 +4748,7 @@ index 7bd208b..e1d5a0c 100644
          {
              rp->PrimType = GL_LINES;
  
-@@ -598,7 +1445,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -598,7 +1469,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  lastx = vtx->FinalPosition[0];
                  lasty = vtx->FinalPosition[1];
  
@@ -4670,7 +4757,7 @@ index 7bd208b..e1d5a0c 100644
  
                  IndexBuffer[iidx++] = vidx;
                  rp->NumIndices++;
-@@ -616,7 +1463,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -616,7 +1487,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
              {
                  Vertex* vtx = poly->Vertices[j];
  
@@ -4679,7 +4766,7 @@ index 7bd208b..e1d5a0c 100644
                  vidx++;
              }
  
-@@ -638,7 +1485,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -638,7 +1509,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  {
                      Vertex* vtx = poly->Vertices[j];
  
@@ -4688,7 +4775,7 @@ index 7bd208b..e1d5a0c 100644
  
                      if (j >= 2)
                      {
-@@ -701,29 +1548,25 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -701,29 +1572,25 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  cS *= cW;
                  cT *= cW;
  
@@ -4725,7 +4812,7 @@ index 7bd208b..e1d5a0c 100644
  
                  vidx++;
  
-@@ -732,7 +1575,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
+@@ -732,7 +1599,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                  {
                      Vertex* vtx = poly->Vertices[j];
  
@@ -4734,7 +4821,7 @@ index 7bd208b..e1d5a0c 100644
  
                      if (j >= 1)
                      {
-@@ -807,12 +1650,34 @@ void GLRenderer3D::SetupPolygonTexture(const RendererPolygon* poly) const
+@@ -807,12 +1674,34 @@ void GLRenderer3D::SetupPolygonTexture(const RendererPolygon* poly) const
      glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, repeatT);
  }
  
@@ -4770,7 +4857,7 @@ index 7bd208b..e1d5a0c 100644
  
      return 1;
  }
-@@ -840,7 +1705,7 @@ int GLRenderer3D::RenderPolygonBatch(int i) const
+@@ -840,7 +1729,7 @@ int GLRenderer3D::RenderPolygonBatch(int i) const
      }
  
      SetupPolygonTexture(rp);
@@ -4779,7 +4866,7 @@ index 7bd208b..e1d5a0c 100644
      return numpolys;
  }
  
-@@ -865,7 +1730,7 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
+@@ -865,7 +1754,7 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
      }
  
      SetupPolygonTexture(rp);
@@ -4788,7 +4875,7 @@ index 7bd208b..e1d5a0c 100644
      return numpolys;
  }
  
-@@ -898,7 +1763,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -898,7 +1787,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
  
      // pass 1: opaque pixels
  
@@ -4797,7 +4884,7 @@ index 7bd208b..e1d5a0c 100644
      glLineWidth(1.0);
  
      glColorMaski(1, GL_TRUE, GL_TRUE, fogenable, GL_FALSE);
-@@ -993,7 +1858,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -993,7 +1882,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                  {
                      // draw actual shadow mask
  
@@ -4806,7 +4893,7 @@ index 7bd208b..e1d5a0c 100644
  
                      glDisable(GL_BLEND);
                      glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-@@ -1023,7 +1888,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1023,7 +1912,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
  
                      if (needopaque)
                      {
@@ -4815,7 +4902,7 @@ index 7bd208b..e1d5a0c 100644
  
                          glDisable(GL_BLEND);
                          glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-@@ -1039,7 +1904,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1039,7 +1928,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                          RenderSinglePolygon(i);
                      }
  
@@ -4824,7 +4911,7 @@ index 7bd208b..e1d5a0c 100644
  
                      GLboolean transfog;
                      if (!(polyattr & (1<<15))) transfog = fogenable;
-@@ -1107,7 +1972,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1107,7 +1996,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
  
                  // draw actual shadow mask
  
@@ -4833,7 +4920,7 @@ index 7bd208b..e1d5a0c 100644
  
                  glDisable(GL_BLEND);
                  glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-@@ -1135,7 +2000,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1135,7 +2024,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
  
                  if (needopaque)
                  {
@@ -4842,7 +4929,7 @@ index 7bd208b..e1d5a0c 100644
  
                      glDisable(GL_BLEND);
                      glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-@@ -1151,7 +2016,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1151,7 +2040,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                      RenderSinglePolygon(i);
                  }
  
@@ -4851,7 +4938,7 @@ index 7bd208b..e1d5a0c 100644
  
                  GLboolean transfog;
                  if (!(polyattr & (1<<15))) transfog = fogenable;
-@@ -1210,7 +2075,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1210,7 +2099,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
          }
      }
  
@@ -4860,7 +4947,7 @@ index 7bd208b..e1d5a0c 100644
      {
          glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
          glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-@@ -1271,38 +2136,2529 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
+@@ -1271,33 +2160,2583 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
  }
  
  
@@ -4945,11 +5032,6 @@ index 7bd208b..e1d5a0c 100644
 -                u32 b = (color >> 9) & 0x3E; if (b) b++;
 -                u32 a = (color & 0x8000) ? 31 : 0;
 -
--                ClearBitmap[0][i] = r | (g << 8) | (b << 16) | (a << 24);
--            }
--
--            glBindTexture(GL_TEXTURE_2D, ClearBitmapTex[0]);
--            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 256, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, ClearBitmap[0]);
 +            SunLens = poly->Lens;
 +            lens = &own;
 +        }
@@ -5410,11 +5492,12 @@ index 7bd208b..e1d5a0c 100644
 +        shape.Key = start();
 +        mix(shape.Key, poly->Attr);
 +        mix(shape.Key, (u64)poly->TexParam << 32 | poly->TexPalette);
++        shape.Look = shape.Key;
 +        mix(shape.Key, (u64)poly->Lens << 8 | shape.Count);
 +        for (u32 k = 0; k < shape.Count; k++)
 +        {
 +            const Vertex& v = *poly->Vertices[k];
-+            const sPoint point {{(float)v.HiresPosition[0], (float)v.HiresPosition[1]}, (float)poly->FinalZ[k], ldexpf(poly->FinalW[k], poly->WShift), v.TexCoords[0] / 16.0f, v.TexCoords[1] / 16.0f};
++            const sPoint point {{(float)v.HiresPosition[0], (float)v.HiresPosition[1]}, (float)poly->FinalZ[k], ldexpf(poly->FinalW[k], poly->WShift), v.TexCoords[0] / 16.0f, v.TexCoords[1] / 16.0f, !v.Clipped};
 +            shape.Middle[0] += point.Screen[0] / shape.Count;
 +            shape.Middle[1] += point.Screen[1] / shape.Count;
 +            shape.Middle[2] += point.W / shape.Count;
@@ -5509,7 +5592,8 @@ index 7bd208b..e1d5a0c 100644
 +}
 +
 +// Exactly: with the turn taken for a small one, trees would seem to move on their own when it is not.
-+static void Solve(std::vector<sSample>& samples, sWay& way)
++// stiff: how much speaks against a turn. Corners that are all on one line cannot tell it.
++static void Solve(std::vector<sSample>& samples, sWay& way, double stiff = 0)
 +{
 +    auto& turn = way.Turn;
 +    auto& shift = way.Shift;
@@ -5530,6 +5614,8 @@ index 7bd208b..e1d5a0c 100644
 +                }
 +        }
 +        for (int a = 0; a < 6; a++) m[a][a] += 1e-4;
++        const float turned[3] = {(turn[2][1] - turn[1][2]) / 2, (turn[0][2] - turn[2][0]) / 2, (turn[1][0] - turn[0][1]) / 2};
++        for (int a = 0; a < 3; a++) m[3 + a][3 + a] += stiff, m[3 + a][6] -= stiff * turned[a];
 +        for (int a = 0; a < 6; a++)
 +        {
 +            int best = a;
@@ -5611,8 +5697,63 @@ index 7bd208b..e1d5a0c 100644
 +            soil.push_back(one);
 +        }
 +    }
-+    if (soil.size() <= 24) return;
-+    Solve(soil, GroundWay);
++    const size_t whole = soil.size();
++    // In a narrow room all of it is cut off by the edge of the picture. The corners that are left tell the same.
++    if (whole <= 24)
++    {
++        struct sName { u64 Key; u32 Point; float Area; };
++        static std::vector<sName> before, after;
++        auto list = [](const sWorld& world, std::vector<sName>& out)
++        {
++            out.clear();
++            for (const sShape& shape : world.Shapes)
++            {
++                if (shape.Face >= 0 || shape.Clear || shape.Lens != world.Lens) continue;
++                float area = 0;
++                for (u32 k = 0; k < shape.Count; k++)
++                {
++                    const float *a = world.Points[shape.First + k].Screen, *b = world.Points[shape.First + (k + 1) % shape.Count].Screen;
++                    area += a[0] * b[1] - b[0] * a[1];
++                }
++                for (u32 k = 0; k < shape.Count; k++)
++                {
++                    const sPoint& point = world.Points[shape.First + k];
++                    if (!point.Own) continue;
++                    u64 key = shape.Look;
++                    for (u32 part : {u32(s32(point.U * 16)), u32(s32(point.V * 16))}) key = (key ^ part) * 0x100000001B3ull, key ^= key >> 29;
++                    out.push_back({key, shape.First + k, std::min(sqrtf(fabsf(area) / 8192), 60.0f) + 0.1f});
++                }
++            }
++            std::sort(out.begin(), out.end(), [](const sName& a, const sName& b) { return a.Key != b.Key ? a.Key < b.Key : a.Point < b.Point; });
++        };
++        list(Old, before);
++        list(New, after);
++        soil.clear();
++        for (const sName& name : after)
++        {
++            // Only one that nothing else near it can be taken for.
++            const sPoint& now = New.Points[name.Point];
++            const sPoint* found = nullptr;
++            float best = 1e9f, next = 1e9f;
++            for (auto one = std::lower_bound(before.begin(), before.end(), name.Key, [](const sName& a, u64 key) { return a.Key < key; }); one != before.end() && one->Key == name.Key; one++)
++            {
++                const sPoint& was = Old.Points[one->Point];
++                const float apart = fabsf(was.Screen[0] - now.Screen[0]) + fabsf(was.Screen[1] - now.Screen[1]) + fabsf(was.W - now.W) / 64;
++                if (apart < best) { if (best - apart > 1) next = best; best = apart, found = &was; }
++                else if (apart - best > 1) next = std::min(next, apart);
++            }
++            if (!found || best > 24 * 64 || next < best * 3 + 64) continue;
++            sSample one {{}, {}, name.Area, 1};
++            float old[3];
++            place(New, now, one.At);
++            place(Old, *found, old);
++            for (int c = 0; c < 3; c++) one.Move[c] = old[c] - one.At[c];
++            soil.push_back(one);
++            if (soil.size() >= 600) break;
++        }
++    }
++    if (soil.size() <= (whole > 24 ? 24 : 11)) return;
++    Solve(soil, GroundWay, whole > 24 ? 0 : 1000);
 +    Grounded = true;
 +}
 +
@@ -7408,15 +7549,10 @@ index 7bd208b..e1d5a0c 100644
 +                u32 b = (color >> 9) & 0x3E; if (b) b++;
 +                u32 a = (color & 0x8000) ? 31 : 0;
 +
-+                ClearBitmap[0][i] = r | (g << 8) | (b << 16) | (a << 24);
-+            }
-+
-+            glBindTexture(GL_TEXTURE_2D, ClearBitmapTex[0]);
-+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 256, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, ClearBitmap[0]);
-         }
+                 ClearBitmap[0][i] = r | (g << 8) | (b << 16) | (a << 24);
+             }
  
-         if (ClearBitmapDirty & (1<<1))
-@@ -1326,10 +4682,58 @@ void GLRenderer3D::RenderFrame()
+@@ -1326,10 +4765,58 @@ void GLRenderer3D::RenderFrame()
  
      TexEnable = !!(GPU3D.RenderDispCnt & (1<<0));
  
@@ -7476,7 +7612,7 @@ index 7bd208b..e1d5a0c 100644
  
      ShaderConfig.uScreenSize[0] = ScreenW;
      ShaderConfig.uScreenSize[1] = ScreenH;
-@@ -1378,6 +4782,7 @@ void GLRenderer3D::RenderFrame()
+@@ -1378,6 +4865,7 @@ void GLRenderer3D::RenderFrame()
          ShaderConfig.uFogDensity[i][0] = (float)d / 127.0;
      }
  
@@ -7484,7 +7620,7 @@ index 7bd208b..e1d5a0c 100644
      ShaderConfig.uFogOffset = GPU3D.RenderFogOffset;
      ShaderConfig.uFogShift = GPU3D.RenderFogShift;
  
-@@ -1386,6 +4791,26 @@ void GLRenderer3D::RenderFrame()
+@@ -1386,6 +4874,26 @@ void GLRenderer3D::RenderFrame()
      if (unibuf) memcpy(unibuf, &ShaderConfig, sizeof(ShaderConfig));
      glUnmapBuffer(GL_UNIFORM_BUFFER);
  
@@ -7511,7 +7647,7 @@ index 7bd208b..e1d5a0c 100644
      glDisable(GL_SCISSOR_TEST);
      glEnable(GL_DEPTH_TEST);
      glEnable(GL_STENCIL_TEST);
-@@ -1402,6 +4827,9 @@ void GLRenderer3D::RenderFrame()
+@@ -1402,6 +4910,9 @@ void GLRenderer3D::RenderFrame()
      glStencilFunc(GL_ALWAYS, 0xFF, 0xFF);
      glStencilOp(GL_REPLACE, GL_REPLACE, GL_REPLACE);
  
@@ -7521,7 +7657,7 @@ index 7bd208b..e1d5a0c 100644
      // clear buffers
      // TODO: check whether 'clear polygon ID' affects translucent polyID
      // (for example when alpha is 1..30)
-@@ -1443,7 +4871,9 @@ void GLRenderer3D::RenderFrame()
+@@ -1443,7 +4954,9 @@ void GLRenderer3D::RenderFrame()
          if (g) g = g*2 + 1;
          if (b) b = b*2 + 1;*/
  
@@ -7531,7 +7667,7 @@ index 7bd208b..e1d5a0c 100644
          glUniform1ui(ClearUniformLoc[1], z);
          glUniform1ui(ClearUniformLoc[2], polyid);
          glUniform1ui(ClearUniformLoc[3], fog);
-@@ -1455,32 +4885,24 @@ void GLRenderer3D::RenderFrame()
+@@ -1455,32 +4968,24 @@ void GLRenderer3D::RenderFrame()
  
      if (GPU3D.RenderNumPolygons)
      {
@@ -7580,7 +7716,7 @@ index 7bd208b..e1d5a0c 100644
  
  u32* GLRenderer3D::GetLine(int line)
 diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
-index 29356ef..cf9d226 100644
+index 29356ef..0489cce 100644
 --- a/src/GPU3D_OpenGL.h
 +++ b/src/GPU3D_OpenGL.h
 @@ -19,6 +19,12 @@
@@ -7751,7 +7887,7 @@ index 29356ef..cf9d226 100644
 +
 +    struct sTween
 +    {
-+        struct sPoint { float Screen[2], Z, W, U = 0, V = 0; };
++        struct sPoint { float Screen[2], Z, W, U = 0, V = 0; bool Own = true; /* not only where it was cut off */ };
 +        struct sHoles { u32 Param; int Width, Height; std::vector<u8> Open; bool At(float u, float v) const; }; // of a texture
 +        struct sCorner { float Clip[4], View[3], Normal[3], U, V; };
 +        struct sLens { float X, Y, Width, Height; };
@@ -7760,7 +7896,7 @@ index 29356ef..cf9d226 100644
 +        {
 +            Polygon* Poly; // only to tell which was first: it is another one by now
 +            bool Clear, WBuffer;
-+            u64 Key;
++            u64 Key, Look;    // the second one without its points
 +            u32 First, Count; // its points
 +            s32 Holes;        // or -1
 +            s32 Face, Kind;   // or -1; and whether that is a pot's card
@@ -8572,7 +8708,7 @@ index 5fa2db8..1d118ec 100644
  
      struct sFinalPassConfig
 diff --git a/src/NDS.cpp b/src/NDS.cpp
-index cd88ec2..dccd06c 100644
+index cd88ec2..0b0bed8 100644
 --- a/src/NDS.cpp
 +++ b/src/NDS.cpp
 @@ -19,6 +19,8 @@
@@ -8627,15 +8763,70 @@ index cd88ec2..dccd06c 100644
      }
  
      //if (addr) Log(LogLevel::Warn, "unknown arm9 read16 %08X %08X\n", addr, ARM9.R[15]);
+@@ -2096,6 +2118,9 @@ u32 NDS::ARM9Read32(u32 addr)
+ {
+     addr &= ~0x3;
+ 
++    // see ARM9Write32
++    if ((addr & 0xFFFFFFE0) == 0x0C040000) return ((addr & 0x10) ? FlatOut : RollOut)[(addr >> 2) & 0x3];
++
+     if ((addr & 0xFFFFF000) == 0xFFFF0000)
+     {
+         return *(u32*)&ARM9BIOS[addr & 0xFFF];
+@@ -2256,8 +2281,43 @@ void NDS::ARM9Write16(u32 addr, u16 val)
+ 
+ void NDS::ARM9Write32(u32 addr, u32 val)
+ {
++
+     addr &= ~0x3;
+ 
++    // Also nothing on a DS: where something is in a world that is a large roll, for a game whose code is changed to
++    // ask here. In: how far along, the game's divisor for that, and how far from the axis. Out: the two sides, and
++    // the angle in 65536ths of a turn.
++    if ((addr & 0xFFFFFFF0) == 0x0C040000)
++    {
++        const u32 which = (addr >> 2) & 0x3;
++        RollIn[which] = (s32)val;
++        if (which == 2 && RollIn[1])
++        {
++            const double turn = RollIn[0] * 4096.0 / RollIn[1] * 0x2999 / 4096;
++            const double angle = turn * M_PI / 0x8000;
++            RollOut[0] = (s32)lround(RollIn[2] * cos(angle));
++            RollOut[1] = (s32)lround(RollIn[2] * sin(angle));
++            RollOut[2] = (s32)floor(turn);
++        }
++        return;
++    }
++    // And back. In: the two sides, how far the ground is from the axis, and how far it is once around. Out: how high
++    // above the ground and how far along, and the angle.
++    if ((addr & 0xFFFFFFF0) == 0x0C040010)
++    {
++        const u32 which = (addr >> 2) & 0x3;
++        FlatIn[which] = (s32)val;
++        if (which == 3)
++        {
++            double turn = atan2((double)FlatIn[0], (double)FlatIn[1]) / (2 * M_PI);
++            if (turn < 0) turn += 1;
++            FlatOut[0] = (s32)lround(hypot((double)FlatIn[0], (double)FlatIn[1])) - FlatIn[2];
++            FlatOut[1] = (s32)lround(turn * FlatIn[3]);
++            FlatOut[2] = (s32)(turn * 65536) & 0xFFFF;
++        }
++        return;
++    }
++
+     switch (addr & 0xFF000000)
+     {
+     case 0x02000000:
 diff --git a/src/NDS.h b/src/NDS.h
-index 729706b..826dfcf 100644
+index 729706b..39eda3b 100644
 --- a/src/NDS.h
 +++ b/src/NDS.h
-@@ -566,7 +566,7 @@ public:
+@@ -566,7 +566,8 @@ public:
      NDS(NDS&&) = delete;
      NDS& operator=(NDS&&) = delete;
  
 -    static thread_local NDS* Current;
++    s32 RollIn[4] {}, RollOut[4] {}, FlatIn[4] {}, FlatOut[4] {}; // see ARM9Write32
 +    static NDS* Current; // there is only one, and a thread's own would take longer to find
  protected:
      explicit NDS(NDSArgs&& args, int type, void* userdata) noexcept;
@@ -9532,7 +9723,7 @@ index 1c0e350..0860d06 100644
      oColor = ret;
  }
 diff --git a/src/OpenGL_shaders/3DRenderFS.glsl b/src/OpenGL_shaders/3DRenderFS.glsl
-index cb7ad07..95e7a1b 100644
+index cb7ad07..a8d2e25 100644
 --- a/src/OpenGL_shaders/3DRenderFS.glsl
 +++ b/src/OpenGL_shaders/3DRenderFS.glsl
 @@ -1,6 +1,11 @@
@@ -9547,7 +9738,7 @@ index cb7ad07..95e7a1b 100644
  uniform sampler2DArray Capture128Texture;
  uniform sampler2DArray Capture256Texture;
  
-@@ -21,13 +26,116 @@ uniform int uRenderMode; // 0=opaque 1=translucent 2=shadowmask
+@@ -21,13 +26,122 @@ uniform int uRenderMode; // 0=opaque 1=translucent 2=shadowmask
  smooth in vec4 fColor;
  smooth in vec2 fTexcoord;
  flat in ivec3 fPolygonAttr;
@@ -9595,9 +9786,15 @@ index cb7ad07..95e7a1b 100644
 +#ifdef SMOOTH
 +float Seen = 1.0; // how much of the pixel is there
 +
++// A strip that is narrower than what a pixel covers along it would be mixed with what is beside it.
++float Sharper()
++{
++    return float(min(fPolygonAttr.z, 0)) * 2.0;
++}
++
 +vec4 Texel(vec3 at)
 +{
-+    vec4 color = texture(CurTexture, at);
++    vec4 color = texture(CurTexture, at, Sharper());
 +#ifdef FAR
 +    // Far beyond the edge of a texture there is only its last row or column. The game paints that black where something
 +    // is not to be seen, like the lower ends of pillars: nothing of what is beside it must get in.
@@ -9664,7 +9861,7 @@ index cb7ad07..95e7a1b 100644
  
  vec4 FinalColor()
  {
-@@ -40,7 +148,7 @@ vec4 FinalColor()
+@@ -40,7 +154,7 @@ vec4 FinalColor()
          if ((uDispCnt & (1<<1)) == 0)
          {
              // toon
@@ -9673,16 +9870,18 @@ index cb7ad07..95e7a1b 100644
              vcol.rgb = tooncolor;
          }
          else
-@@ -60,7 +168,7 @@ vec4 FinalColor()
+@@ -59,8 +173,8 @@ vec4 FinalColor()
+     {
          vec3 texcoord = vec3(fTexcoord, fPolygonAttr.y);
          vec4 tcol;
-         if (fPolygonAttr.z == 0)
+-        if (fPolygonAttr.z == 0)
 -            tcol = vec4(texture(CurTexture, texcoord)) / vec4(63,63,63,31);
++        if (fPolygonAttr.z <= 0)
 +            tcol = Texel(texcoord);
          else if (fPolygonAttr.z == 1)
              tcol = texture(Capture128Texture, texcoord);
          else
-@@ -83,7 +191,7 @@ vec4 FinalColor()
+@@ -83,7 +197,7 @@ vec4 FinalColor()
      {
          if ((uDispCnt & (1<<1)) != 0)
          {
@@ -9691,7 +9890,7 @@ index cb7ad07..95e7a1b 100644
              col.rgb = min(col.rgb + tooncolor, 1.0);
          }
      }
-@@ -91,39 +199,89 @@ vec4 FinalColor()
+@@ -91,39 +205,89 @@ vec4 FinalColor()
      return col.rgba;
  }
  
@@ -9700,7 +9899,7 @@ index cb7ad07..95e7a1b 100644
 +void main()
 +{
 +    mediump vec3 color = fColor.rgb;
-+    if (fPolygonAttr.y != 0xFFFF) color *= texture(CurTexture, vec3(fTexcoord, fPolygonAttr.y)).rgb;
++    if (fPolygonAttr.y != 0xFFFF) color *= texture(CurTexture, vec3(fTexcoord, fPolygonAttr.y), Sharper()).rgb;
 +    float alpha = 1.0;
 +#ifdef SUN
 +    color *= mix(uShade, vec3(1.0), Sun());
@@ -9790,7 +9989,7 @@ index cb7ad07..95e7a1b 100644
 +#endif
 +
 diff --git a/src/OpenGL_shaders/3DRenderVS.glsl b/src/OpenGL_shaders/3DRenderVS.glsl
-index 4942221..db21e6f 100644
+index 4942221..f67a796 100644
 --- a/src/OpenGL_shaders/3DRenderVS.glsl
 +++ b/src/OpenGL_shaders/3DRenderVS.glsl
 @@ -12,6 +12,10 @@ layout(std140) uniform uConfig
@@ -9825,7 +10024,7 @@ index 4942221..db21e6f 100644
  
  #ifdef WBuffer
  smooth out float fZ;
-@@ -28,29 +46,33 @@ smooth out float fZ;
+@@ -28,38 +46,74 @@ smooth out float fZ;
  void main()
  {
      int attr = vPolygonAttr.x;
@@ -9868,8 +10067,11 @@ index 4942221..db21e6f 100644
          if (texwidth == 128)
              attrz = 1;
          else
-@@ -59,7 +81,37 @@ void main()
+             attrz = 2;
+     }
  
++    if (attrz == 0 && (vPolygonAttr.z & (1<<14)) != 0) attrz = -1; // a strip of one or two texels
++
      fColor = vec4(vColor) / vec4(255.0,255.0,255.0,31.0);
      fTexcoord = texcoord * texfactor;
 +#ifdef FAR

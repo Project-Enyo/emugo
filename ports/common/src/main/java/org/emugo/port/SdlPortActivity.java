@@ -48,6 +48,7 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
   private Rumble[] rumbles = {};
   private int width, height;
   private boolean shown, stopping;
+  private int player;
   private long started;
   private Consumer<Bitmap> screenshot;
 
@@ -180,8 +181,31 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
     current.playTogether();
   }
 
+  @SuppressWarnings("unused")
+  private static void onRole(int player) {
+    current.playAs(player);
+  }
+
+  /** Whether this game can go on without a screen; see goesOnBehindMenu(). */
+  protected boolean worksUnseen() {
+    return false;
+  }
+
+  @Override
+  protected final boolean goesOnBehindMenu() {
+    return player != 0 && worksUnseen();
+  }
+
+  @Override
+  protected void goOnBehindMenu() {
+    letGo();
+    for (Rumble rumble : rumbles) rumble.setPaused(true);
+    nativeBehindMenu(true);
+  }
+
   @Override
   protected void playerChanged(int player) {
+    this.player = player;
     nativePlayer(player);
   }
 
@@ -193,18 +217,22 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
 
   @Override
   protected void setPaused(boolean paused) {
-    if (paused) {
-      for (int i = 0; i < pads.length; i++) {
-        Pad pad = pads[i];
-        pad.keys = pad.hat = 0;
-        pad.l2 = pad.r2 = false;
-        java.util.Arrays.fill(pad.axes, 0);
-        if (i == 0 || pad.device != null) sendPad(i);
-      }
-    }
+    if (paused) letGo();
+    nativeBehindMenu(false);
     for (Rumble rumble : rumbles) rumble.setPaused(paused);
     nativePause(paused);
     if (!paused && screenshot != null) copyPicture(SCREENSHOT_TRIES);
+  }
+
+  /** As if the player had let go of every button. */
+  private void letGo() {
+    for (int i = 0; i < pads.length; i++) {
+      Pad pad = pads[i];
+      pad.keys = pad.hat = 0;
+      pad.l2 = pad.r2 = false;
+      java.util.Arrays.fill(pad.axes, 0);
+      if (i == 0 || pad.device != null) sendPad(i);
+    }
   }
 
   @Override
@@ -419,6 +447,7 @@ public abstract class SdlPortActivity extends PortActivity implements SurfaceHol
       boolean playstation);
   private static native void nativeSurface(Surface surface, int width, int height);
   private static native void nativePause(boolean paused);
+  private static native void nativeBehindMenu(boolean value);
   private static native void nativeQuit();
   private static native void nativePlayer(int player);
   private static native void nativeTouch(int finger, boolean down, int x, int y);

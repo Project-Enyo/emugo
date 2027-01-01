@@ -100,7 +100,9 @@ EmuGo! looks for new versions of the add-ons along with its own updates and says
 
 Luka runs in 4:3 with the pictures of the original, as it was made in 2005. It is in German.
 
-Stardew Valley can be played by touch, and by several people: up to four on one screen, for example on a TV, where Start on another controller joins, and with a friend on another device through Play together in the game menu, nearby or with a code. A farm needs a cabin for each guest; Co-op > Host starts one that has them.
+Stardew Valley can be played by touch, and by several people: up to four on one screen, for example on a TV, where Start on another controller joins, and with friends on other devices through Play together in the game menu, nearby or with a code. A farm needs a cabin for each guest; Co-op > Host starts one that has them.
+
+In Animal Crossing: Wild World Deluxe, up to three friends can visit your town, nearby or with a code. Talk to the gatekeeper on the right to open your gate or to visit a friend; the friend codes are entered for you.
 
 Celeste plays its sound with FMOD Engine, which the add-on does not contain. Download FMOD Engine 2.03.16 for Android yourself from [fmod.com/download](https://www.fmod.com/download), with a free account and under FMOD's terms, and put `fmodstudioapi20316android.tar.gz` unopened next to the game files.
 

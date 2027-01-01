@@ -1,1 +1,5 @@
-<manifest />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <service android:name="org.emugo.port.PlayingTogetherService" android:exported="true" android:permission="org.emugo.permission.PLAY_PORT" />
+    </application>
+</manifest>

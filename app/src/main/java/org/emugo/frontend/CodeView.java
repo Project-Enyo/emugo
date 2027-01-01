@@ -30,6 +30,14 @@ final class CodeView extends LinearLayout {
     return Math.round(value * density);
   }
 
+  /** How large the buttons to tap can be for all of them to be beside each other, with 3 dp around each. */
+  static int side(Context context) {
+    android.util.DisplayMetrics screen = context.getResources().getDisplayMetrics();
+    // What dialogs leave free at the sides, see PocketDialog.
+    float room = screen.widthPixels - 64 * screen.density;
+    return Math.round(Math.min(30 * screen.density, room / Online.SYMBOLS.length - 6 * screen.density));
+  }
+
   /** digits: one per entered button (see Online.SYMBOLS). */
   void show(String digits) {
     removeAllViews();

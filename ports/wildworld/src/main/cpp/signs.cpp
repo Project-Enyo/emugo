@@ -13,6 +13,7 @@ enum Kind {
     ON_TOP, /* of something else, and round */
     WITHIN, /* one color */
     AROUND, /* it has something else on it, which stays */
+    WHOLE,  /* all of it, and what is around it goes on */
 };
 struct Sign {
     const char *name;
@@ -72,6 +73,7 @@ constexpr Sign SIGNS[] = {/*TABLE*/
     {"player_w5", 80, 80, {16, 14, 48, 50}, ON_TOP, 0xA20514C7452FE4F8ull, 0x5DC119E7EAE5CB42ull},
     {"player_w6", 80, 80, {16, 14, 48, 50}, ON_TOP, 0x1E4DFE32E451645Eull, 0x7D935CD1495C33C4ull},
     {"player_w7", 80, 80, {16, 14, 48, 50}, ON_TOP, 0x1E4DFE32E451645Eull, 0x5D37987F7731C86Eull},
+    {"chat_tail", 30, 13, {0, 6, 30, 7}, WHOLE, 0xC95F585B29737AD3ull, 0x1DC35703CC4B13CDull},
     /*END*/
 };
 /* What those with something on them are made of: what is around them, their own, their shadow's, and what is on their own. */

@@ -35,11 +35,12 @@ struct Title {
     float splash = -1;  /* how bright the first screen is, or -1 */
 };
 /* The game's letters, drawn anew: their places, and what they look like there in the DS's own pixels. */
+constexpr int WHITE = -2, INK = -3;
 struct Letter {
     int x, y, top, bottom, glyph;
     bool lower;
     float shift;
-    int layer;
+    int layer; /* of the colors, or WHITE or INK */
     int order; /* as that of the shapes: those with a lower one are in front of it */
     float there = 1; /* how much of it is seen yet */
     float move_x = 0, move_y = 0; /* it is shown so far from there, on its way */
@@ -55,6 +56,7 @@ struct Text {
     std::vector<melonDS::GLRenderer::sShownShape> shapes; /* the hindmost first */
     std::vector<std::pair<float, float>> moves; /* how far from there each of them is shown, if there are any */
     GLuint colors = 0;
+    bool still = false; /* its letters are all there at once and stay where they are */
     melonDS::GLRenderer::sCircle circles[2]; /* on the upper and on the lower screen */
 };
 bool has_font();

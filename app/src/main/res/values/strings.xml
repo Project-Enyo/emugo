@@ -375,8 +375,13 @@
     <string name="play_together_detail">Someone nearby joins from Home > Join a game on their device. They do not need the game; it is sent to them if needed and kept only in memory.</string>
     <string name="nearby_wifi_direct">Nearby (Wi-Fi Direct)</string>
     <string name="leave_session">Leave session</string>
+    <string name="let_someone_else_join">Let someone else join</string>
+    <string name="friend_plays_x">Your friend is playing %1$s. Join them from Home &gt; Join a game.</string>
     <string name="controllers">Controllers</string>
     <string name="wifi_direct_unavailable">Wi-Fi Direct is not available. Turn Wi-Fi on and try again.</string>
+    <string name="wifi_is_off_title">Wi-Fi is off</string>
+    <string name="wifi_is_off">Playing nearby needs Wi-Fi to be turned on. You do not have to be connected to a network.</string>
+    <string name="turn_on_wifi">Turn on Wi-Fi</string>
     <string name="nearby_permission_needed">EmuGo! needs access to nearby devices and location to find games nearby. Location is only used to read the Wi-Fi scan.</string>
     <string name="getting_ready">Getting ready</string>
     <string name="waiting_for_player">Waiting for a player</string>
@@ -402,11 +407,12 @@
     <string name="remove_player_two">Free player 2</string>
     <string name="join_game">Join a game</string>
     <string name="looking_for_players">Looking for games nearby…</string>
+    <string name="location_is_off">Looking for games nearby… If none appears, turn on location in Android\'s settings.</string>
     <string name="choose_a_game_to_join">Choose a game to join.</string>
     <string name="waiting_to_be_let_in">Waiting to be let in</string>
     <string name="x_decides_who_joins">%1$s decides who joins.</string>
     <string name="different_version">The other device has a different EmuGo! version.</string>
-    <string name="host_busy">That game already has a second player.</string>
+    <string name="host_busy">That game has no room for another player right now.</string>
     <string name="join_refused">You were not let in.</string>
     <string name="you_need_x">You need %1$s to join this game.</string>
     <string name="receiving_game">Receiving the game</string>
@@ -418,6 +424,7 @@
     <string name="your_code">Your code</string>
     <string name="your_code_detail">On the other device: Home > Join a game > Enter a code, then press these buttons. The code works for one player and for ten minutes.</string>
     <string name="delete_hold_to_cancel">Delete · hold to cancel</string>
+    <string name="delete_hold_to_go_back">Delete · hold to go back</string>
     <string name="hold_to_cancel">Hold to cancel</string>
     <string name="enter_a_code">Enter a code</string>
     <string name="enter_a_code_detail">Play with someone online</string>

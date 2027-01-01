@@ -22,6 +22,9 @@ import org.json.JSONObject;
  * ROMs folder like those of every other game. The state after the last sync is remembered: that
  * tells a change on one side, deleted files included, from one on both. If both sides changed, the
  * newer file wins and the other is kept in the port's "conflicts" folder.
+ *
+ * <p>Android's storage service sometimes lists a folder as empty although its files are there. That
+ * is an error and not a deletion: then nothing is changed, and the next sync makes up for it.
  */
 final class SaveSync {
   private final Tree tree;
@@ -49,6 +52,9 @@ final class SaveSync {
     TreeSet<String> paths = new TreeSet<>(theirs.keySet());
     paths.addAll(ours.keySet());
     paths.addAll(last.keySet());
+    for (String path : paths)
+      if (!theirs.containsKey(path) && tree.has(remote, path))
+        throw new IOException("Android does not list " + path + ", but it is there");
     for (String path : paths) {
       Tree.Doc doc = theirs.get(path);
       File file = ours.get(path);

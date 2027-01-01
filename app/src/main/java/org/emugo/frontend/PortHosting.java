@@ -11,10 +11,12 @@ import java.net.ServerSocket;
 /**
  * Play together in a port's game menu: hosts the running game nearby or with a code, asks about
  * each player who wants to join, and hands the session to {@link PortLink} once the guest's game
- * starts. The built-in emulators have their own in CoreActivity, with states and inputs to share.
+ * starts. Games for more than two let further players in later, the same way. The built-in emulators have their own in CoreActivity, with states and inputs to share.
  */
 final class PortHosting implements NetSession.Listener {
   static final int PERMISSION_REQUEST = 43;
+  /** The Wi-Fi Direct group that waits for players right now, or null. */
+  static WifiDirect open;
 
   interface Screen {
     /** Back does this from now on. */
@@ -26,7 +28,7 @@ final class PortHosting implements NetSession.Listener {
     /** The other player is in: on with the game. */
     void resume();
 
-    /** Leaves the game for Home's join screen. */
+    /** To the join screen: in this menu, or Home's after leaving the game. */
     void joinFriend();
   }
 
@@ -42,6 +44,8 @@ final class PortHosting implements NetSession.Listener {
   private String code;
   private NetSession session;
   private boolean closed;
+  /** The game has the player as the host: nothing else is offered. */
+  boolean only;
   private final Runnable codeExpired = this::hostOnline; // a new code every ten minutes
 
   PortHosting(Activity activity, Library library, Ports.Port port, PocketDialog.Builder menu,
@@ -63,7 +67,9 @@ final class PortHosting implements NetSession.Listener {
     screen.onBack(screen::showMenu);
     menu.replacePage(activity.getString(R.string.play_together),
         activity.getString(R.string.port_play_together_detail, port.title),
-        labels(R.string.nearby_wifi_direct, R.string.online_with_a_code, R.string.join_a_friend), -1,
+        only || PortLink.current != null ? labels(R.string.nearby_wifi_direct, R.string.online_with_a_code)
+            : labels(R.string.nearby_wifi_direct, R.string.online_with_a_code, R.string.join_a_friend),
+        -1,
         (d, w) -> {
           if (w == 0) hostNearby();
           else if (w == 1) hostOnline();
@@ -77,7 +83,20 @@ final class PortHosting implements NetSession.Listener {
       activity.requestPermissions(new String[] {WifiDirect.permission()}, PERMISSION_REQUEST);
       return;
     }
-    wifi = new WifiDirect(activity);
+    if (!WifiDirect.on(activity)) {
+      WifiDirect.whenOn(activity, this::hostNearby);
+      screen.onBack(this::stop);
+      menu.replacePage(activity.getString(R.string.wifi_is_off_title),
+          activity.getString(R.string.wifi_is_off), labels(R.string.turn_on_wifi, R.string.cancel),
+          -1, (d, w) -> {
+            if (w == 0) WifiDirect.showSwitch(activity);
+            else stop();
+          });
+      WifiDirect.showSwitch(activity);
+      return;
+    }
+    WifiDirect group = PortLink.group(); // of those who are here already
+    wifi = group != null ? group : new WifiDirect(activity);
     if (!wifi.available()) {
       wifi = null;
       PocketNotice.show(activity, R.string.wifi_direct_unavailable);
@@ -90,6 +109,13 @@ final class PortHosting implements NetSession.Listener {
       server.bind(new InetSocketAddress(WifiDirect.PORT));
     } catch (IOException e) {
       nearbyFailed();
+      return;
+    }
+    open = wifi;
+    if (group != null) {
+      group.announceAgain();
+      waitNearby();
+      acceptNext();
       return;
     }
     wifi.host(CoreActivity.playerName(activity, library), port.title, Library.PORTS.name,
@@ -237,11 +263,11 @@ final class PortHosting implements NetSession.Listener {
       WifiDirect group = online == null ? wifi : null;
       if (group != null) group.sessionStarted();
       try {
-        PortLink link = PortLink.start(activity, guest, port.udpPort, group);
-        if (group != null) wifi = null; // the link's from now on
+        PortLink link = PortLink.start(activity, guest, port, group);
+        if (group != null) wifi = open = null; // the link's from now on
         session = null;
         PortHostActivity host = PortHostActivity.latest;
-        if (host != null) host.link = link;
+        if (host != null) host.links.add(link);
         closeDoors();
         screen.resume();
       } catch (IOException e) {
@@ -282,10 +308,15 @@ final class PortHosting implements NetSession.Listener {
   }
 
   private void end() {
+    WifiDirect.stopWaiting(activity);
     closeDoors();
     if (session != null) session.leave();
     session = null;
-    if (wifi != null) wifi.stop();
+    open = null;
+    if (wifi != null) {
+      if (wifi == PortLink.group()) wifi.sessionStarted(); // others play in it
+      else wifi.stop();
+    }
     wifi = null;
   }
 

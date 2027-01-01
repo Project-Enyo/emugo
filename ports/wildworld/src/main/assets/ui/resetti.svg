@@ -1,0 +1,78 @@
+<!-- Resetti bows, as the connection has been lost: with his helmet, its lamp and the pickaxe. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <radialGradient id="fur" gradientUnits="userSpaceOnUse" cx="30" cy="25" r="21"><stop offset="0" stop-color="#b85c1c"/><stop offset="0.55" stop-color="#934210"/><stop offset="1" stop-color="#5a2406"/></radialGradient>
+  <linearGradient id="snout" gradientUnits="userSpaceOnUse" x1="0" y1="27" x2="0" y2="42"><stop offset="0" stop-color="#a04c14"/><stop offset="0.5" stop-color="#7a3209"/><stop offset="1" stop-color="#35120a"/></linearGradient>
+  <linearGradient id="helmet" gradientUnits="userSpaceOnUse" x1="0" y1="5" x2="0" y2="20"><stop offset="0" stop-color="#ffd84a"/><stop offset="0.6" stop-color="#f4b010"/><stop offset="1" stop-color="#cf8404"/></linearGradient>
+  <linearGradient id="brim" gradientUnits="userSpaceOnUse" x1="0" y1="17" x2="0" y2="22"><stop offset="0" stop-color="#ffd040"/><stop offset="1" stop-color="#b87002"/></linearGradient>
+  <linearGradient id="jeans" gradientUnits="userSpaceOnUse" x1="0" y1="40" x2="0" y2="57"><stop offset="0" stop-color="#6c86ee"/><stop offset="0.6" stop-color="#4860d0"/><stop offset="1" stop-color="#2c3c98"/></linearGradient>
+  <linearGradient id="shirt" gradientUnits="userSpaceOnUse" x1="0" y1="36" x2="0" y2="46"><stop offset="0" stop-color="#b4b4cc"/><stop offset="0.6" stop-color="#ffffff"/><stop offset="1" stop-color="#e4e4f0"/></linearGradient>
+  <linearGradient id="wood" gradientUnits="userSpaceOnUse" x1="10" y1="0" x2="14.6" y2="0"><stop offset="0" stop-color="#d88a2c"/><stop offset="0.4" stop-color="#f0a840"/><stop offset="1" stop-color="#985410"/></linearGradient>
+  <linearGradient id="iron" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="17"><stop offset="0" stop-color="#8c8ca0"/><stop offset="0.45" stop-color="#4a4a5c"/><stop offset="1" stop-color="#24242e"/></linearGradient>
+  <radialGradient id="glass" gradientUnits="userSpaceOnUse" cx="30.6" cy="16" r="4.6"><stop offset="0" stop-color="#ffffff"/><stop offset="0.4" stop-color="#c4ccdc"/><stop offset="1" stop-color="#5c6478"/></radialGradient>
+  <radialGradient id="hand" gradientUnits="userSpaceOnUse" cx="11.4" cy="37.6" r="5.4"><stop offset="0" stop-color="#a24e16"/><stop offset="1" stop-color="#5a2406"/></radialGradient>
+  <radialGradient id="other" gradientUnits="userSpaceOnUse" cx="52.6" cy="46" r="5.4"><stop offset="0" stop-color="#a24e16"/><stop offset="1" stop-color="#5a2406"/></radialGradient>
+  <path fill="#283070" d="M32 50.4 C44.6 50.4 53.6 52.4 53.6 54.8 C53.6 57.4 44.6 59.2 32 59.2 C19.4 59.2 10.4 57.4 10.4 54.8 C10.4 52.4 19.4 50.4 32 50.4 Z"/>
+  <!-- The pickaxe -->
+  <path fill="url(#iron)" d="M0.8 15.4 C2.4 8.6 7.2 4.8 12.6 4.8 C18.6 4.8 23 8.6 25.4 15.4 C21.4 11.8 17 10.4 12.6 10.4 C8.4 10.4 4.2 11.8 0.8 15.4 Z"/>
+  <path fill="#b0b0c4" d="M2.4 12.6 C4.6 7.8 8.4 5.6 12.6 5.6 C14.8 5.6 16.8 6.2 18.6 7.2 C12.4 5.8 6.4 7.4 2.4 12.6 Z"/>
+  <path fill="url(#wood)" d="M10.4 2.6 C11.6 2 13.8 2 15 2.6 L14.7 50 C13.7 50.8 11.6 50.8 10.6 50 Z"/>
+  <path fill="#7a4008" d="M10.3 10 L14.9 10 L14.9 11.4 L10.3 11.4 Z"/>
+  <!-- The arm that hangs down -->
+  <path fill="url(#other)" d="M49.6 41.4 C52 40.6 55 43 56 46.4 C56.8 49.4 55.8 51.6 54 51.8 C52.2 52 50.8 50.4 50 47.8 Z"/>
+  <path fill="#9c9cb8" d="M44.6 34.8 C49.6 34.4 54.6 38.8 55.4 43.6 C53.8 45.8 51 47 48.2 46.8 Z"/>
+  <path fill="url(#shirt)" d="M44.6 35.6 C49.2 35.4 53.8 39.2 54.6 43.2 C53 45 50.6 46 48.2 45.8 Z"/>
+  <!-- The body -->
+  <path fill="url(#shirt)" d="M17 36 L47 36 C49.6 39.6 50.6 44 50.4 48 L13.6 48 C13.4 44 14.4 39.6 17 36 Z"/>
+  <path fill="#24307c" d="M13.4 45 C17 46.4 20 46.4 22.4 45.4 L41.6 45.4 C44 46.4 47 46.4 50.6 45 C51.6 49 51.4 52.6 49.4 54.4 C46 57.2 39.6 58.2 32 58.2 C24.4 58.2 18 57.2 14.6 54.4 C12.6 52.6 12.4 49 13.4 45 Z"/>
+  <path fill="url(#jeans)" d="M14 46 C17.2 47.2 20.4 47 22.6 45 L22.6 43.4 L41.4 43.4 L41.4 45 C43.6 47 46.8 47.2 50 46 C50.8 49.6 50.4 52.4 48.8 53.8 C45.6 56.4 39.4 57.3 32 57.3 C24.6 57.3 18.4 56.4 15.2 53.8 C13.6 52.4 13.2 49.6 14 46 Z"/>
+  <path fill="url(#jeans)" d="M17 35 L20.8 35 C20.8 39.4 21.8 42.6 24.6 45.6 L21.4 47.4 C18 44 16.8 39.6 17 35 Z"/>
+  <path fill="url(#jeans)" d="M47 35 L43.2 35 C43.2 39.4 42.2 42.6 39.4 45.6 L42.6 47.4 C46 44 47.2 39.6 47 35 Z"/>
+  <path fill="#a4b8ff" d="M23.4 44 L40.6 44 L40.6 44.5 L23.4 44.5 Z"/>
+  <path fill="#30429e" d="M25.8 47.4 L38.2 47.4 L37.8 52.4 C37.6 54 36.6 54.6 35.2 54.6 L28.8 54.6 C27.4 54.6 26.4 54 26.2 52.4 Z"/>
+  <path fill="#6880e6" d="M26.4 48 L37.6 48 L37.2 52.2 C37 53.4 36.2 54 35 54 L29 54 C27.8 54 27 53.4 26.8 52.2 Z"/>
+  <path fill="#5068d4" d="M26.6 49.4 L37.4 49.4 L37.2 52.2 C37 53.4 36.2 54 35 54 L29 54 C27.8 54 27 53.4 26.8 52.2 Z"/>
+  <circle fill="#3c3c4c" cx="22.6" cy="46" r="2.3"/>
+  <circle fill="#9c9cb0" cx="22.6" cy="45.8" r="1.8"/>
+  <circle fill="#f4f4ff" cx="22" cy="45.2" r="0.7"/>
+  <circle fill="#3c3c4c" cx="41.4" cy="46" r="2.3"/>
+  <circle fill="#9c9cb0" cx="41.4" cy="45.8" r="1.8"/>
+  <circle fill="#f4f4ff" cx="40.8" cy="45.2" r="0.7"/>
+  <!-- The arm with the pickaxe -->
+  <path fill="#9c9cb8" d="M20 34.8 C15.8 34.8 12.4 36.4 10.6 39.4 C11.6 42.2 14 44.2 17 44.8 Z"/>
+  <path fill="url(#shirt)" d="M20 35.6 C16.4 35.6 13.2 37 11.6 39.6 C12.6 42 14.6 43.4 17 44 Z"/>
+  <path fill="#4a1c06" d="M7.6 37.4 C8.4 35 11 34.2 13.4 34.8 C16.2 35.4 17.6 37.4 17 39.8 C16.4 42.2 13.8 43.4 11.2 42.8 C8.4 42.2 6.8 40 7.6 37.4 Z"/>
+  <path fill="url(#hand)" d="M8.2 37.6 C9 35.6 11.2 34.9 13.3 35.4 C15.7 35.9 16.9 37.6 16.4 39.6 C15.9 41.6 13.6 42.7 11.3 42.2 C8.9 41.6 7.5 39.8 8.2 37.6 Z"/>
+  <path fill="#4a1c06" d="M9 38.3 C10.6 38 12.6 38.2 14.2 38.9 L14 39.4 C12.4 38.8 10.6 38.6 9 38.8 Z"/>
+  <!-- The head -->
+  <path fill="#3c1604" d="M32 6 C41.6 6 45 11 46.2 18.6 C47.2 25 48.4 30.4 48.8 34.6 C49 38 42.4 40.2 32 40.2 C21.6 40.2 15 38 15.2 34.6 C15.6 30.4 16.8 25 17.8 18.6 C19 11 22.4 6 32 6 Z"/>
+  <path fill="url(#fur)" d="M32 6.6 C41 6.6 44.4 11.4 45.5 18.8 C46.5 25 47.7 30.4 48.1 34.5 C48.2 37.4 41.8 39.5 32 39.5 C22.2 39.5 15.8 37.4 15.9 34.5 C16.3 30.4 17.5 25 18.5 18.8 C19.6 11.4 23 6.6 32 6.6 Z"/>
+  <!-- The closed eyes under angry brows -->
+  <path fill="#1c0e10" d="M19.8 21.6 C22 24.2 25 25.8 29 26.6 C28.6 28.6 27.2 29.2 25.4 28.6 C22.4 27.6 20.2 25.2 19.8 21.6 Z"/>
+  <path fill="#1c0e10" d="M44.2 21.6 C42 24.2 39 25.8 35 26.6 C35.4 28.6 36.8 29.2 38.6 28.6 C41.6 27.6 43.8 25.2 44.2 21.6 Z"/>
+  <path fill="#1c0e10" d="M20.6 28 C22.2 30.2 24.6 30.9 27 30.2 C24.8 32 21.6 31.4 20.6 28 Z"/>
+  <path fill="#1c0e10" d="M43.4 28 C41.8 30.2 39.4 30.9 37 30.2 C39.2 32 42.4 31.4 43.4 28 Z"/>
+  <!-- The snout, seen from above -->
+  <path fill="#4a1c06" d="M32 25.8 C34.6 25.8 36.2 28.4 36.9 31.8 C37.7 35.6 36.2 39.4 33.8 42 C32.7 43.2 31.3 43.2 30.2 42 C27.8 39.4 26.3 35.6 27.1 31.8 C27.8 28.4 29.4 25.8 32 25.8 Z"/>
+  <path fill="url(#snout)" d="M32 26 C34.3 26 35.7 28.6 36.3 31.9 C37 35.4 35.6 39 33.4 41.4 C32.5 42.4 31.5 42.4 30.6 41.4 C28.4 39 27 35.4 27.7 31.9 C28.3 28.6 29.7 26 32 26 Z"/>
+  <path fill="#c47034" d="M30.8 28.4 C31.8 27.6 32.8 28 32.8 29.4 C32.8 31.6 32.2 34 31.2 35.6 C30 34 29.6 30 30.8 28.4 Z"/>
+  <path fill="#1c0e10" d="M30 39.4 C31 38.6 33 38.6 34 39.4 C33.9 40.8 33 42.4 32 42.4 C31 42.4 30.1 40.8 30 39.4 Z"/>
+  <path fill="#8c6c60" d="M31 39.6 C31.4 39.3 32 39.3 32.3 39.6 C32.1 40.1 31.3 40.1 31 39.6 Z"/>
+  <!-- Whiskers -->
+  <path fill="#1c0e10" d="M26.4 33 C23.6 32.6 20.8 32.8 18.2 33.6 C20.8 33.2 23.6 33.2 26.3 33.7 Z"/>
+  <path fill="#1c0e10" d="M26.4 35 C23.8 35.2 21.4 36 19.2 37.4 C21.6 36.4 24 35.9 26.6 35.7 Z"/>
+  <path fill="#1c0e10" d="M27 36.8 C25.2 37.6 23.8 38.6 22.6 40 C24.2 38.8 25.8 38 27.4 37.5 Z"/>
+  <path fill="#1c0e10" d="M37.6 33 C40.4 32.6 43.2 32.8 45.8 33.6 C43.2 33.2 40.4 33.2 37.7 33.7 Z"/>
+  <path fill="#1c0e10" d="M37.6 35 C40.2 35.2 42.6 36 44.8 37.4 C42.4 36.4 40 35.9 37.4 35.7 Z"/>
+  <path fill="#1c0e10" d="M37 36.8 C38.8 37.6 40.2 38.6 41.4 40 C39.8 38.8 38.2 38 36.6 37.5 Z"/>
+  <!-- The helmet and its lamp -->
+  <path fill="#7a4400" d="M17.4 19.4 C17.6 10.4 22.4 4.6 32 4.6 C41.6 4.6 46.4 10.4 46.6 19.4 C47.4 20.2 47.2 21.6 46 21.8 C41.6 19.8 22.4 19.8 18 21.8 C16.8 21.6 16.6 20.2 17.4 19.4 Z"/>
+  <path fill="url(#helmet)" d="M18.1 18.6 C18.4 10.8 23 5.3 32 5.3 C41 5.3 45.6 10.8 45.9 18.6 C41 16.6 23 16.6 18.1 18.6 Z"/>
+  <path fill="url(#brim)" d="M17.9 19.4 C22.6 17.2 41.4 17.2 46.1 19.4 C46.8 20 46.6 21 45.9 21.2 C41.4 19.2 22.6 19.2 18.1 21.2 C17.4 21 17.2 20 17.9 19.4 Z"/>
+  <path fill="#ffeea0" d="M20.8 14.2 C22 9.6 25.4 7 30 6.6 C26.4 8 23.4 10.6 22 14 C21.6 14.8 20.8 15 20.8 14.2 Z"/>
+  <circle fill="#5c3400" cx="32" cy="16.8" r="6"/>
+  <circle fill="#e8a010" cx="32" cy="16.6" r="5.4"/>
+  <circle fill="#34384a" cx="32" cy="16.6" r="4.5"/>
+  <circle fill="url(#glass)" cx="32" cy="16.6" r="3.8"/>
+  <circle fill="#f08c28" cx="32.4" cy="17.2" r="1.3"/>
+  <path fill="#ffffff" d="M29.4 15.6 C29.8 14.2 31 13.4 32.4 13.4 C31.4 14 30.6 14.8 30.2 16 Z"/>
+</svg>

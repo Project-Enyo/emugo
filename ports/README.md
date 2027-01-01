@@ -54,15 +54,19 @@ Fingers arrive as SDL's touch events, or in `port_touch()` if the port has one. 
 
 A game that draws with Vulkan calls `port_vulkan()` before it opens its window, makes its surface on `port_screen()`, and calls `port_presented()` after each picture. A game made for one shape of screen says so in `screenShape()`; EmuGo!'s border fills the rest.
 
-### Two devices
+### Several devices
 
-EmuGo! connects two devices and carries the UDP packets of a game between them. A port takes part with `.together(port)` in the app's `Ports.java` and the `INTERNET` permission in its manifest. `port_player()` tells the game who it is: the host's game listens on 127.0.0.1 at that port, the guest's sends to it there. `port_play_together()` opens the menu for it. `demo` shows it in a few lines: press A.
+EmuGo! connects devices and carries the UDP packets of a game between them. A port takes part with `.together(port)` in the app's `Ports.java`, or `.together(port, players)` if more than two can play, and the `INTERNET` permission in its manifest. `port_player()` tells the game who it is: the host's game listens on 127.0.0.1 at that port, a guest's sends to it there. The host sees each guest as a sender with a port of its own. With `.joinsInGame()` a guest can also join from inside the running game. `port_play_together()` opens the menu for it. `port_role()` says whether the player is about to host or to be a guest, and the menu then offers only that. `demo` shows it in a few lines: press A.
+
+A game that has to go on behind EmuGo!'s menu while others play returns true in `worksUnseen()`. `PlayingTogetherService` then keeps Android from slowing it down.
 
 ## How Wild World runs
 
 The game itself runs in melonDS, with its recompiler for ARM64. The build copies melonDS's source and applies `wildworld/src/main/cpp/handheld.patch` to the copy, so the submodule stays as it is. `game.cpp` runs the console, `screens.cpp` arranges its two screens on one or two displays, and `platform.cpp` is what melonDS asks of the system. The console's firmware is generated and kept beside the save.
 
 At the first start the game stands still in the black before the title, while the add-on measures how large a picture the device can draw. The size never changes after that.
+
+A visit to another town is the game's own online mode. `wfc.cpp` has the few servers it needs, which run on the host's device, and `net.cpp` the network between the consoles, with nothing behind it. `visit.cpp` connects that with EmuGo!, takes the questions about it out of the gatekeeper's texts, and gives everybody a friend code and enters those of the others. `caution.cpp` draws the screen that comes after a lost connection.
 
 `handheld.profdata` tells the compiler which code runs most, which makes the game faster. After larger changes to the code it can be made anew, though an old one does no harm:
 

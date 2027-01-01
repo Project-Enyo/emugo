@@ -29,6 +29,9 @@ void port_audio_end(void) {
     pthread_mutex_unlock(&lock);
 }
 
+static SDL_atomic_t quiet;
+void port_audio_quiet(bool value) { SDL_AtomicSet(&quiet, value); }
+
 #ifndef EMUGO_OFFSCREEN
 #include <aaudio/AAudio.h>
 
@@ -110,6 +113,7 @@ static void wait_device(_THIS) {
 
 static void play_device(_THIS) {
     int frames = this->spec.samples, done = 0;
+    if (SDL_AtomicGet(&quiet)) SDL_memset(this->hidden->buffer, 0, this->spec.size);
     if (this->hidden->silent) {
         SDL_Delay(frames * 1000 / this->spec.freq); /* the game may still wait for its sound */
         return;

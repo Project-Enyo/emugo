@@ -64,6 +64,17 @@ final class Tree {
     }
   }
 
+  /** Whether there is a file at a path below a folder, listed or not. Only for storage whose ids are paths. */
+  boolean has(Uri folder, String path) {
+    try {
+      document(DocumentsContract.buildDocumentUriUsingTree(
+          folder, DocumentsContract.getDocumentId(folder) + "/" + path));
+      return true;
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
   private static Doc doc(Uri uri, Cursor c) {
     return new Doc(c.getString(1), uri, Document.MIME_TYPE_DIR.equals(c.getString(2)),
         c.getLong(3), c.getLong(4));

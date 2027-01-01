@@ -37,7 +37,7 @@ add_compile_definitions("MELONDS_GL_HEADER=<melonds_gles.h>")
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 add_subdirectory(${MELONDS}/src melonds EXCLUDE_FROM_ALL)
 
-add_library(emugo_wildworld SHARED game.cpp clipboard.cpp icons.cpp letters.cpp looks.cpp menus.cpp rom.cpp shapes.cpp sight.cpp signs.cpp screens.cpp talk.cpp trace.cpp tutorial.cpp typing.cpp platform.cpp ${APP_SIDE})
+add_library(emugo_wildworld SHARED game.cpp chat.cpp clipboard.cpp icons.cpp letters.cpp looks.cpp menus.cpp net.cpp rom.cpp shapes.cpp caution.cpp sight.cpp signs.cpp screens.cpp talk.cpp trace.cpp tutorial.cpp typing.cpp visit.cpp wfc.cpp platform.cpp ${APP_SIDE})
 target_compile_features(emugo_wildworld PRIVATE cxx_std_20)
 target_compile_options(emugo_wildworld PRIVATE -Wall $<$<COMPILE_LANGUAGE:CXX>:-Wno-reorder>)
 target_include_directories(emugo_wildworld PRIVATE ${PORT_COMMON} ${PORT_SDL}/include ${MELONDS}/src)

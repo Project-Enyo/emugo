@@ -46,6 +46,7 @@ final class PocketDialog {
     private Uri headerLogo, backdrop;
     private RowScrollView activeScroll;
     private Runnable backAction;
+    private java.util.function.Predicate<KeyEvent> pageKeys;
     private RichRow.Entry[] entries;
     private java.util.function.IntConsumer entryClick;
     private boolean leftKey, rightKey, leftAxis, rightAxis;
@@ -131,6 +132,11 @@ final class PocketDialog {
       return this;
     }
 
+    /** Until the next page: gets every key first, and keeps those it returns true for. */
+    void setPageKeys(java.util.function.Predicate<KeyEvent> keys) {
+      pageKeys = keys;
+    }
+
     private int topPadding = 72;
 
     Builder keepOpenOnItemClick() {
@@ -141,6 +147,7 @@ final class PocketDialog {
     void replacePage(String pageTitle, String[] values, int selected,
         DialogInterface.OnClickListener click) {
       headerLogo = backdrop = null;
+      pageKeys = null;
       title = pageTitle;
       message = null;
       customView = null;
@@ -157,6 +164,7 @@ final class PocketDialog {
     void replacePage(String pageTitle, String text, String[] values, int selected,
         DialogInterface.OnClickListener click) {
       headerLogo = backdrop = null;
+      pageKeys = null;
       title = pageTitle;
       message = text;
       customView = null;
@@ -173,6 +181,7 @@ final class PocketDialog {
     void replacePage(String pageTitle, String text, View view, String[] values, int selected,
         DialogInterface.OnClickListener click) {
       headerLogo = backdrop = null;
+      pageKeys = null;
       title = pageTitle;
       message = text;
       customView = view;
@@ -189,6 +198,7 @@ final class PocketDialog {
     void replaceEntries(String pageTitle, String summary, RichRow.Entry[] values,
         java.util.function.IntConsumer click) {
       headerLogo = backdrop = null;
+      pageKeys = null;
       title = pageTitle;
       message = summary;
       customView = null;
@@ -242,6 +252,7 @@ final class PocketDialog {
           int key = event.getKeyCode();
           boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
           if (down) Sounds.wake();
+          if (pageKeys != null && pageKeys.test(event)) return true;
           if (down && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN
                   || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
                   || key == KeyEvent.KEYCODE_BUTTON_L2 || key == KeyEvent.KEYCODE_BUTTON_R2))
