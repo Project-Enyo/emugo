@@ -69,14 +69,15 @@ bool with_question(talk::File &file, const Words &words) {
     const std::string offer = file.text(FIRST);
     const size_t leaves = offer.rfind(LEAVES);
     if (leaves == std::string::npos) return false;
+    /* These first: they end the talk as the offer did so far, which from now on waits for a choice. */
+    file.add(offer.substr(leaves), FIRST);
+    file.add(PLAIN + words.pity + LEAVES + words.bye, FIRST);
     for (int n : {FIRST, LATER}) {
         const std::string own = ask(file.text(n), n == FIRST, words, COUNT, REFUSED);
         if (own.empty()) return false;
         file.change(n, own);
         file.follow(n, talk::NONE);
     }
-    file.add(offer.substr(leaves), FIRST);
-    file.add(PLAIN + words.pity + LEAVES + words.bye, FIRST);
     return true;
 }
 }
