@@ -405,6 +405,13 @@ public final class CoreActivity extends Activity {
         setOption("parallel-n64-gfxplugin", "angrylion");
         setOption("parallel-n64-rspplugin", "auto");
       }
+      if ("psx".equals(system)) {
+        // Without an answer pcsx_rearmed keeps a card in memory that games can save to but that
+        // is never handed over, so nothing reaches save.srm. Slot 2 would lose saves the same
+        // way; it stays empty.
+        setOption("pcsx_rearmed_memcard1", "libretro");
+        setOption("pcsx_rearmed_memcard2", "none");
+      }
       // RetroAchievements would read both GBAs as one; two-GBA play goes without.
       raActive = !dualGba && RaBridge.prepare(this, library, system, raListener);
       suspendPoints = new SuspendPoints(this, library, work, saveStem != null ? saveStem : safeTitle());
