@@ -107,6 +107,7 @@
     <string name="green_palette">Grüne Farbpalette</string>
     <string name="dot_matrix">Punktmatrix</string>
     <string name="lcd_blending">LCD-Überblendung</string>
+    <string name="crt_filter">Röhrenfernseher-Filter</string>
     <string name="screen_filter">Bildschirmfilter</string>
     <string name="controller_labels">Tastenbelegung</string>
     <string name="button_layout">Tastenlayout</string>
@@ -325,7 +326,7 @@
         <item quantity="other">%d spielspezifische Einstellungen zurücksetzen</item>
     </plurals>
     <string name="reset_game_overrides_question">Alle spielspezifischen Einstellungen zurücksetzen?</string>
-    <string name="reset_game_overrides_message">Alle Spiele verwenden wieder die Standardeinstellung für automatische Spielstände (%s).</string>
+    <string name="reset_game_overrides_message">Alle Spiele verwenden wieder die Standardeinstellung für automatische Spielstände (%s), und getauschte PS1-Tasten werden zurückgestellt.</string>
     <string name="reset">Zurücksetzen</string>
     <string name="game_overrides_reset">Spielspezifische Einstellungen zurückgesetzt</string>
     <string name="discord_reauth_title">Erneut bei Discord anmelden</string>
@@ -435,6 +436,8 @@
     <string name="find_games_nearby">Spiele in der Nähe finden</string>
     <string name="find_games_nearby_detail">Über Wi-Fi Direct, ohne Router</string>
     <string name="swap_buttons">Tasten tauschen (A/B, X/Y)</string>
+    <string name="swap_cross_circle">Kreuz und Kreis tauschen</string>
+    <string name="swap_square_triangle">Quadrat und Dreieck tauschen</string>
     <string name="use_second_screen">Zweiten Bildschirm nutzen</string>
     <string name="on_second_screen">Auf zweitem Bildschirm</string>
     <string name="second_screen_apps">Zweiter Bildschirm</string>

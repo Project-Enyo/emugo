@@ -83,6 +83,8 @@ public final class CoreActivity extends Activity {
   private Dialog pauseDialog;
   private Runnable pauseBack;
   private AudioTrack audio;
+  /** PS1 only, set per game in the pause menu. */
+  private boolean swapCrossCircle, swapSquareTriangle;
   // Pressed buttons per player: from keys, and from hats, sticks and analog triggers.
   private final int[] keyBits = new int[2], hatBits = new int[2];
   private final Players players = new Players(this::onPlayerTwo);
@@ -283,6 +285,7 @@ public final class CoreActivity extends Activity {
       net.setInputs(CoreActivity::nativeNetRemote);
     }
     autoStates = library.autoStates(Library.gameKey(system, saveStem));
+    readButtonSwaps();
     int[] menuKeys = menuKeys(library);
     firstKey = menuKeys[0];
     secondKey = menuKeys[1];
@@ -3008,7 +3011,10 @@ public final class CoreActivity extends Activity {
   private void showEmulationMenu() {
     pauseBack = this::showGameMenu;
     pauseMenu.replacePage(getString(R.string.emulation),
-        labels(R.string.borders, R.string.display_modes, R.string.automatic_states), -1,
+        "psx".equals(system)
+            ? labels(R.string.borders, R.string.display_modes, R.string.automatic_states,
+                R.string.swap_cross_circle, R.string.swap_square_triangle)
+            : labels(R.string.borders, R.string.display_modes, R.string.automatic_states), -1,
         (d, w) -> {
           if (w == 0)
             showBordersMenu();
@@ -3016,6 +3022,31 @@ public final class CoreActivity extends Activity {
             showDisplayModesMenu();
           if (w == 2)
             showAutoStatesMenu();
+          if (w == 3)
+            showButtonSwapMenu(R.string.swap_cross_circle, Library.CROSS_CIRCLE_OVERRIDES);
+          if (w == 4)
+            showButtonSwapMenu(R.string.swap_square_triangle, Library.SQUARE_TRIANGLE_OVERRIDES);
+        });
+  }
+  private void readButtonSwaps() {
+    if (!"psx".equals(system)) return;
+    String key = Library.gameKey(system, saveStem);
+    swapCrossCircle = Boolean.TRUE.equals(library.override(Library.CROSS_CIRCLE_OVERRIDES, key));
+    swapSquareTriangle =
+        Boolean.TRUE.equals(library.override(Library.SQUARE_TRIANGLE_OVERRIDES, key));
+  }
+  /** Applies to this game only; the menus keep their buttons. */
+  private void showButtonSwapMenu(int title, String setting) {
+    pauseBack = this::showEmulationMenu;
+    String key = Library.gameKey(system, saveStem);
+    boolean on = Boolean.TRUE.equals(library.override(setting, key));
+    pauseMenu.replacePage(getString(title), labels(R.string.off, R.string.on), on ? 1 : 0,
+        (d, w) -> {
+          library.setOverride(setting, key, w == 1 ? Boolean.TRUE : null);
+          // A button held right now would otherwise stay pressed under its old name.
+          releaseAll();
+          readButtonSwaps();
+          showEmulationMenu();
         });
   }
   private void showBordersMenu() {
@@ -3054,11 +3085,15 @@ public final class CoreActivity extends Activity {
   private void showDisplayModesMenu() {
     pauseBack = this::showEmulationMenu;
     pauseMenu.replacePage(getString(R.string.display_modes),
-        new String[] {"Game Boy", "Game Boy Color"}, -1, (d, w) -> {
+        new String[] {"Game Boy", "Game Boy Color", getString(R.string.crt_filter)}, -1,
+        (d, w) -> {
           if (w == 0)
             showConsoleDisplayMenu(true);
           if (w == 1)
             showConsoleDisplayMenu(false);
+          if (w == 2)
+            showBooleanMenu(getString(R.string.crt_filter), CrtFilter.SETTING, true,
+                this::showDisplayModesMenu);
         });
   }
   private void showConsoleDisplayMenu(boolean gameBoy) {
@@ -3084,7 +3119,15 @@ public final class CoreActivity extends Activity {
           parentMenu.run();
         });
   }
+  /** The libretro button for a key, with this game's PS1 swaps applied. */
   private int retroButton(int code) {
+    int id = layoutButton(code);
+    // libretro's B, A, Y and X are Cross, Circle, Square and Triangle.
+    if (swapCrossCircle && (id == 0 || id == 8)) return 8 - id;
+    if (swapSquareTriangle && (id == 1 || id == 9)) return 10 - id;
+    return id;
+  }
+  private int layoutButton(int code) {
     boolean nintendo = library.get("layout", "Nintendo").equals("Nintendo");
     switch (code) {
       case KeyEvent.KEYCODE_BUTTON_A:
@@ -3363,6 +3406,9 @@ public final class CoreActivity extends Activity {
     private volatile boolean lcdBlend;
     private volatile boolean filter;
     private volatile boolean green;
+    private volatile boolean crt;
+    private final CrtFilter crtFilter = new CrtFilter(system);
+    private int[] crtPixels = new int[0];
     /** Aspect ratio the core reports; used for systems without a fixed one. */
     volatile float coreAspect;
     // Borders (render thread and snapshot, under drawLock).
@@ -3439,6 +3485,8 @@ public final class CoreActivity extends Activity {
     }
     private void renderLoop() {
       while (true) {
+        // The width of a frame that still has to go through the CRT filter, or 0.
+        int crtWidth = 0, crtHeight = 0;
         synchronized (frameLock) {
           while (rendering && !fresh && !redraw) {
             try {
@@ -3448,7 +3496,14 @@ public final class CoreActivity extends Activity {
             }
           }
           if (!rendering) return;
-          if (fresh) {
+          if (fresh && crt) {
+            // Only copied here: the core thread waits for this lock.
+            crtWidth = latestWidth;
+            crtHeight = latestHeight;
+            int n = crtWidth * crtHeight;
+            if (crtPixels.length < n) crtPixels = new int[n];
+            System.arraycopy(latest, 0, crtPixels, 0, n);
+          } else if (fresh) {
             synchronized (drawLock) {
               if (bitmap == null || bitmap.getWidth() != latestWidth
                   || bitmap.getHeight() != latestHeight)
@@ -3460,6 +3515,12 @@ public final class CoreActivity extends Activity {
           redraw = false;
         }
         synchronized (drawLock) {
+          if (crtWidth > 0) {
+            crtFilter.process(crtPixels, crtWidth, crtHeight);
+            if (bitmap == null || bitmap.getWidth() != crtWidth || bitmap.getHeight() != crtHeight)
+              bitmap = Bitmap.createBitmap(crtWidth, crtHeight, Bitmap.Config.ARGB_8888);
+            bitmap.setPixels(crtPixels, 0, crtWidth, 0, 0, crtWidth, crtHeight);
+          }
           if (!surfaceReady || bitmap == null) continue;
           SurfaceHolder holder = getHolder();
           Canvas canvas = null;
@@ -3517,8 +3578,11 @@ public final class CoreActivity extends Activity {
           ? library.get("gbDotMatrix", true)
           : gameBoyColor && library.get("gbcScreenFilter", true);
       green = gameBoy && library.get("gbGreen", true);
+      crt = CrtFilter.suits(system) && library.get(CrtFilter.SETTING, true);
       synchronized (frameLock) {
         previousWidth = previousHeight = 0;
+        // The frame on screen is made again: the CRT filter changes its pixels.
+        if (latestWidth > 0) fresh = true;
       }
       requestRedraw();
     }
@@ -3587,8 +3651,9 @@ public final class CoreActivity extends Activity {
         float height = width / aspect;
         int left = Math.round(area.left + (area.width() - width) / 2f);
         int top = Math.round(area.top + (area.height() - height) / 2f);
-        c.drawBitmap(bitmap, null,
-            new Rect(left, top, left + Math.round(width), top + Math.round(height)), paint);
+        Rect target = new Rect(left, top, left + Math.round(width), top + Math.round(height));
+        if (crt) crtFilter.draw(c, bitmap, target);
+        else c.drawBitmap(bitmap, null, target, paint);
         drawn.set(left, top, left + width, top + height);
       } else {
         float fit = Math.min(

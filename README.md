@@ -160,11 +160,11 @@ Settings > Emulation > Boot intros skips the Game Boy and PlayStation intros aga
 
 The **Infocenter** shows Wi-Fi and Bluetooth status, volume, brightness, now-playing controls and your notifications.
 
-While playing a built-in game, Start + Select opens the game menu. The shortcut can be changed in Settings > Controls.
+While playing a built-in game, Start + Select opens the game menu. The shortcut can be changed in Settings > Controls. In PlayStation games, Emulation in this menu can also swap Cross with Circle and Square with Triangle for that game only.
 
 **Screenshots** are taken from the pause menu and collected in an album on the Home screen. From the viewer you can delete or share them.
 
-The Game Boy and Game Boy Color can use a green palette, a dot-matrix or LCD overlay, and frame blending, all under Settings > Emulation > Display modes. Every other system scales to the largest sharp picture that keeps its aspect ratio.
+The Game Boy and Game Boy Color can use a green palette, a dot-matrix or LCD overlay, and frame blending, all under Settings > Emulation > Display modes. Consoles that were played on a television, such as the NES, SNES, Genesis, N64 and PlayStation, and arcade games get a CRT filter with scanlines, a colour grille and glow. On the consoles it also lets colours bleed like a television did, so dithering turns into the shades and transparency it was drawn for. It can be turned off in the same place. Every system except the Game Boy and Game Boy Color scales to the largest picture that keeps its aspect ratio.
 
 Interface sounds are short tones synthesized by the app itself, plus a recorded camera shutter and trash sound; Settings > System > Sounds turns them off.
 

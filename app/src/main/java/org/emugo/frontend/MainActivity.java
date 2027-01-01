@@ -1419,7 +1419,7 @@ public class MainActivity extends Activity {
     title(R.string.emulation);
     row(R.string.display_modes, "", this::displayModes);
     booleanOption(R.string.automatic_states, "autoStates", false);
-    int overrides = library.overrideCount(Library.STATE_OVERRIDES);
+    int overrides = library.gameOverrideCount();
     if (overrides > 0)
       row(getResources().getQuantityString(R.plurals.reset_game_overrides_n, overrides, overrides),
           "", this::resetGameOverrides);
@@ -1502,7 +1502,7 @@ public class MainActivity extends Activity {
         .setNegativeButton(R.string.cancel, null)
         .show();
   }
-  /** Games set from the pause menu go back to the global automatic states setting. */
+  /** Games set from the pause menu go back to the global automatic states and normal buttons. */
   private void resetGameOverrides() {
     new PocketDialog.Builder(this)
         .setTitle(R.string.reset_game_overrides_question)
@@ -1510,7 +1510,7 @@ public class MainActivity extends Activity {
             R.string.reset_game_overrides_message, onOff(library.get("autoStates", false))))
         .setPositiveButton(R.string.reset,
             (d, w) -> {
-              library.clearOverrides(Library.STATE_OVERRIDES);
+              library.clearGameOverrides();
               PocketNotice.show(this, R.string.game_overrides_reset);
               focusedPositions.remove(Screen.EMULATION);
               emulationSettings();
@@ -1524,6 +1524,7 @@ public class MainActivity extends Activity {
     title(R.string.display_modes);
     row("Game Boy", "", this::gameBoyDisplay);
     row("Game Boy Color", "", this::gameBoyColorDisplay);
+    booleanOption(R.string.crt_filter, CrtFilter.SETTING, true);
   }
   private void gameBoyDisplay() {
     screen = Screen.GAME_BOY_DISPLAY;

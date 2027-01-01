@@ -398,9 +398,13 @@ final class Library {
     return null;
   }
   // Overrides are synced in settings.json as {"key": true|false}; a missing key follows the
-  // global setting. Per game: automatic states, keyed by gameKey. Per system: the built-in core,
-  // keyed by system folder.
+  // global setting. Per game: automatic states and the PS1 button swaps (off unless set), keyed by
+  // gameKey. Per system: the built-in core, keyed by system folder.
   static final String STATE_OVERRIDES = "autoStatesOverrides";
+  static final String CROSS_CIRCLE_OVERRIDES = "swapCrossCircleOverrides";
+  static final String SQUARE_TRIANGLE_OVERRIDES = "swapSquareTriangleOverrides";
+  private static final String[] GAME_OVERRIDES = {
+      STATE_OVERRIDES, CROSS_CIRCLE_OVERRIDES, SQUARE_TRIANGLE_OVERRIDES};
   static final String BUILT_IN_OVERRIDES = "builtInOverrides";
   synchronized Boolean override(String setting, String key) {
     JSONObject overrides = settings.optJSONObject(setting);
@@ -426,6 +430,16 @@ final class Library {
   }
   synchronized void clearOverrides(String setting) {
     put(setting, new JSONObject());
+  }
+  /** How many per-game settings there are, over all games. */
+  synchronized int gameOverrideCount() {
+    int count = 0;
+    for (String setting : GAME_OVERRIDES) count += overrideCount(setting);
+    return count;
+  }
+  void clearGameOverrides() {
+    for (String setting : GAME_OVERRIDES)
+      if (overrideCount(setting) > 0) clearOverrides(setting);
   }
   Boolean autoStatesOverride(String gameKey) {
     return override(STATE_OVERRIDES, gameKey);

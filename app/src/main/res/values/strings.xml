@@ -107,6 +107,7 @@
     <string name="green_palette">Green palette</string>
     <string name="dot_matrix">Dot matrix</string>
     <string name="lcd_blending">LCD blending</string>
+    <string name="crt_filter">CRT filter</string>
     <string name="screen_filter">Screen filter</string>
     <string name="controller_labels">Controller labels</string>
     <string name="button_layout">Button layout</string>
@@ -325,7 +326,7 @@
         <item quantity="other">Reset %d per-game settings</item>
     </plurals>
     <string name="reset_game_overrides_question">Reset all per-game settings?</string>
-    <string name="reset_game_overrides_message">Every game goes back to the default for automatic states (%s).</string>
+    <string name="reset_game_overrides_message">Every game goes back to the default for automatic states (%s), and swapped PS1 buttons are switched back.</string>
     <string name="reset">Reset</string>
     <string name="game_overrides_reset">Per-game settings reset</string>
     <string name="discord_reauth_title">Sign in to Discord again</string>
@@ -435,6 +436,8 @@
     <string name="find_games_nearby">Find games nearby</string>
     <string name="find_games_nearby_detail">Over Wi-Fi Direct, no router needed</string>
     <string name="swap_buttons">Swap buttons (A/B, X/Y)</string>
+    <string name="swap_cross_circle">Swap Cross and Circle</string>
+    <string name="swap_square_triangle">Swap Square and Triangle</string>
     <string name="use_second_screen">Use second screen</string>
     <string name="on_second_screen">On second screen</string>
     <string name="second_screen_apps">Second screen</string>
